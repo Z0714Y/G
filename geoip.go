@@ -661,15 +661,6 @@ func hashFile(path string) (string, error) {
   return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// --- 外部工具执行 ---
-func runTool(name string, args ...string) error {
-  commandArgs := append([]string{"tool", name}, args...)
-  command := exec.Command("go", commandArgs...)
-  command.Stdout = os.Stdout
-  command.Stderr = os.Stderr
-  return command.Run()
-}
-
 // --- 构建结果摘要输出 ---
 func writeSummary(result buildResult) {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
@@ -1177,38 +1168,20 @@ func updateToolchain() error {
     }
   }
 
-  updates := []struct {
-    module string
-    args []string
-  }{
-    {module: "github.com/Loyalsoldier/geoip", args: []string{"geoip", "convert", "-h"}},
-    {module: "github.com/maxmind/mmdbverify", args: []string{"mmdbverify", "-h"}},
-  }
-
   var report strings.Builder
-  for _, update := range updates {
-    oldMod, _ := os.ReadFile("go.mod")
-    oldSum, _ := os.ReadFile("go.sum")
-    oldVersion := moduleVersion(update.module)
-    if err := runCommand("go", "get", "-tool", update.module+"@latest"); err != nil {
-      restoreModuleFiles(oldMod, oldSum)
-      fmt.Fprintf(&report, "- %s: update failed; retained %s\n", update.module, oldVersion)
-      continue
-    }
-
-    err := runCommand("go", "mod", "tidy")
-    if err == nil {
-      err = runCommand("go", append([]string{"tool"}, update.args...)...)
-    }
-    if err == nil {
-      err = runCommand("go", "test", "./...")
-    }
-    if err != nil {
-      restoreModuleFiles(oldMod, oldSum)
-      fmt.Fprintf(&report, "- %s: validation failed; retained %s\n", update.module, oldVersion)
-      continue
-    }
-    fmt.Fprintf(&report, "- %s: %s -> %s\n", update.module, oldVersion, moduleVersion(update.module))
+  oldMod, _ := os.ReadFile("go.mod")
+  oldSum, _ := os.ReadFile("go.sum")
+  if err := runCommand("go", "get", "-u", "all"); err != nil {
+    restoreModuleFiles(oldMod, oldSum)
+    fmt.Fprintln(&report, "- Go dependencies: update failed; previous versions retained")
+  } else if err := runCommand("go", "mod", "tidy"); err != nil {
+    restoreModuleFiles(oldMod, oldSum)
+    fmt.Fprintln(&report, "- Go dependencies: tidy failed; previous versions retained")
+  } else if err := runCommand("go", "test", "./..."); err != nil {
+    restoreModuleFiles(oldMod, oldSum)
+    fmt.Fprintln(&report, "- Go dependencies: tests failed; previous versions retained")
+  } else {
+    fmt.Fprintln(&report, "- Go dependencies: updated and validated")
   }
 
   if err := runCommand("go", "mod", "tidy"); err != nil {
