@@ -2014,7 +2014,7 @@ func latestStableRelease(repo string) (string, error) {
     return "", err
   }
   tag := rel.TagName
-  if draft || prerelease || !regexp.MustCompile("^v[0-9]+\\.[0-9]+\\.[0-9]+$").MatchString(tag) {
+  if rel.Draft || rel.Prerelease || !regexp.MustCompile("^v[0-9]+\\.[0-9]+\\.[0-9]+$").MatchString(tag) {
     return "", fmt.Errorf("%s latest release is not a stable semantic version", repo)
   }
   return tag, nil
