@@ -40,6 +40,8 @@ type buildResult struct {
   Sources []sourceResult `json:"sources"`
 }
 
+const maxSourceBytes = 64 << 20
+
 var client = &http.Client{Timeout: 45 * time.Second}
 
 func main() {
@@ -289,12 +291,12 @@ func fetchText(uri string) ([]byte, error) {
     if err != nil {
       lastErr = err
     } else {
-      body, readErr := io.ReadAll(io.LimitReader(response.Body, (64<<20)+1))
+      body, readErr := io.ReadAll(io.LimitReader(response.Body, maxSourceBytes+1))
       response.Body.Close()
       if readErr != nil {
         lastErr = readErr
-      } else if len(body) > 64<<20 {
-        lastErr = errors.New("source response exceeds 64 MiB")
+      } else if len(body) > maxSourceBytes {
+        lastErr = errors.New(fmt.Sprintf("source response exceeds %d MiB", maxSourceBytes/(1<<20)))
       } else if response.StatusCode >= 200 && response.StatusCode < 300 {
         trimmed := bytes.TrimSpace(body)
         lower := bytes.ToLower(trimmed)
