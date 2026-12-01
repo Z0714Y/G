@@ -323,8 +323,8 @@ func buildCN(sources *[]sourceResult) databaseResult {
 
   var errStats error
   *stats, errStats = collectCNStatsWithPrivate(builder, stats, hasPrivate)
-  stats.AggregationIPv4 = maxInt(0, sourceUnique4-stats.MergedIPv4)
-  stats.AggregationIPv6 = maxInt(0, sourceUnique6-stats.MergedIPv6)
+  stats.AggregationIPv4 = maxInt(0, sourceUnique4-stats.MergedIPv4-stats.CrossDuplicateIPv4)
+  stats.AggregationIPv6 = maxInt(0, sourceUnique6-stats.MergedIPv6-stats.CrossDuplicateIPv6)
   if errStats != nil { return fail(fmt.Errorf("CN range statistics: %w", errStats)) }
   outputPath := filepath.Join(output.OutputDir, output.OutputName)
   if err := buildCountryMMDBWithPrivate(countryMMDB, outputPath, builder, hasPrivate); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
@@ -954,7 +954,7 @@ func writeSummary(result buildResult) {
     fmt.Fprintf(file, "| 排除特殊网段前合并数量 | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
     fmt.Fprintf(file, "| 跨来源完全重复网段 | %d | %d |\n", stats.CrossDuplicateIPv4, stats.CrossDuplicateIPv6)
     fmt.Fprintf(file, "| 跨来源部分重叠网段 | %d | %d |\n", stats.OverlapIPv4, stats.OverlapIPv6)
-    fmt.Fprintf(file, "| CIDR 聚合减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
+    fmt.Fprintf(file, "| 跨来源重叠及 CIDR 归并减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
     fmt.Fprintf(file, "| Merged 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(file, "| 特殊网段数量 written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(file, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
