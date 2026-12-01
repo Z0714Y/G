@@ -309,6 +309,8 @@ func fetchText(uri string) ([]byte, error) {
           retryAfter := response.Header.Get("Retry-After")
           if seconds, parseErr := time.ParseDuration(retryAfter + "s"); parseErr == nil {
             time.Sleep(seconds)
+          } else if retryTime, timeErr := http.ParseTime(retryAfter); timeErr == nil && time.Until(retryTime) > 0 {
+            time.Sleep(time.Until(retryTime))
           }
         }
       }
