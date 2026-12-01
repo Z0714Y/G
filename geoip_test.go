@@ -141,7 +141,7 @@ func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
   if err := buildCountryMMDB(sourcePath, outputPath, builder); err != nil {
     t.Fatal(err)
   }
-  if err := validateMMDB(outputPath); err != nil {
+  if err := validateCountryMMDB(outputPath); err != nil {
     t.Fatal(err)
   }
 
