@@ -854,19 +854,19 @@ func writeSummary(result buildResult) {
   }
   fmt.Fprintf(file, "\nCN sources: %d successful, %d skipped\n", successful, skipped)
   if stats := result.CN.Stats; stats != nil {
-    fmt.Fprintln(file, "\n### CN range statistics")
-    fmt.Fprintln(file, "| Metric | IPv4 | IPv6 |")
+    fmt.Fprintln(file, "\n### 中国 IP 网段统计")
+    fmt.Fprintln(file, "| 统计项目 | IPv4 | IPv6 |")
     fmt.Fprintln(file, "|---|---:|---:|")
-    fmt.Fprintf(file, "| MaxMind raw ranges | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
-    fmt.Fprintf(file, "| All sources raw valid ranges | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
-    fmt.Fprintf(file, "| Merged prefixes before Private | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
-    fmt.Fprintf(file, "| Merged CN prefixes intersecting Private | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
-    fmt.Fprintf(file, "| Private prefixes written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
-    fmt.Fprintf(file, "| Final CN prefixes | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-    fmt.Fprintf(file, "\nFinal cn.mmdb size: %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
+    fmt.Fprintf(file, "| MaxMind 原始网段数 | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
+    fmt.Fprintf(file, "| 所有来源有效原始网段数 | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
+    fmt.Fprintf(file, "| 排除特殊网段前合并数量 | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
+    fmt.Fprintf(file, "| Merged 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
+    fmt.Fprintf(file, "| 特殊网段数量 written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
+    fmt.Fprintf(file, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
+    fmt.Fprintf(file, "\n最终 cn.mmdb 大小： %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
-  fmt.Fprintln(file, "\n### CN sources")
-  fmt.Fprintln(file, "| Source | Family | Status | Raw valid | Normalized prefixes | Invalid |")
+  fmt.Fprintln(file, "\n### 数据来源明细")
+  fmt.Fprintln(file, "| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 无效条目 |")
   fmt.Fprintln(file, "|---|---|---|---:|---:|---:|")
   for _, source := range result.Sources {
     fmt.Fprintf(file, "| %s | %s | %s | %d | %d | %d |\n", source.Name, source.Family, source.Status, source.Count, source.Unique, source.Invalid)
@@ -876,57 +876,80 @@ func writeSummary(result buildResult) {
 
 func renderBuildReport(result buildResult, repository, releaseTag string, updatedFiles []string, now time.Time) string {
   var report strings.Builder
-  status := "Success"
+  status := "成功"
   if !result.CN.Success && !result.ASN.Success {
-    status = "Failed"
+    status = "失败"
   } else if !result.CN.Success || !result.ASN.Success {
-    status = "Partial Success"
+    status = "部分成功"
+  }
+
+  trigger := result.Trigger
+  switch trigger {
+  case "workflow_dispatch":
+    trigger = "手动触发"
+  case "schedule":
+    trigger = "定时触发"
   }
 
   now = now.In(time.FixedZone("CST", 8*60*60))
-  fmt.Fprintln(&report, "# GeoDB Build Report")
-  fmt.Fprintf(&report, "\n- Build time: %s CST\n- Trigger: `%s`\n- Status: **%s**\n", now.Format("2006-01-02 15:04:05"), result.Trigger, status)
+  fmt.Fprintln(&report, "# GeoDB 构建报告")
+  fmt.Fprintf(&report, "\n- 构建时间：%s（北京时间）\n- 触发方式：`%s`\n- 构建状态：**%s**\n", now.Format("2006-01-02 15:04:05"), trigger, status)
   if runID := os.Getenv("GITHUB_RUN_ID"); runID != "" && repository != "" {
     server := os.Getenv("GITHUB_SERVER_URL")
     if server == "" {
       server = "https://github.com"
     }
-    fmt.Fprintf(&report, "- Workflow run: [%s](%s/%s/actions/runs/%s)\n", runID, server, repository, runID)
+    fmt.Fprintf(&report, "- 工作流运行： [%s](%s/%s/actions/runs/%s)\n", runID, server, repository, runID)
   }
 
-  fmt.Fprintln(&report, "\n## Databases")
+  fmt.Fprintln(&report, "\n## 数据库结果")
   writeDatabaseReport(&report, "cn.mmdb", result.CN)
   writeDatabaseReport(&report, "asn.mmdb", result.ASN)
   if len(updatedFiles) > 0 {
-    fmt.Fprintf(&report, "\n- Updated: %s\n", strings.Join(updatedFiles, ", "))
+    fmt.Fprintf(&report, "\n- 本次更新： %s\n", strings.Join(updatedFiles, ", "))
   } else {
-    fmt.Fprintln(&report, "\n- Updated: none")
+    fmt.Fprintln(&report, "\n- 本次更新： none")
   }
   if releaseTag != "" {
-    fmt.Fprintf(&report, "- Release: [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
+    fmt.Fprintf(&report, "- Release 版本： [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
   } else {
-    fmt.Fprintln(&report, "- Release: none")
+    fmt.Fprintln(&report, "- Release 版本： none")
   }
 
   if stats := result.CN.Stats; stats != nil {
-    fmt.Fprintln(&report, "\n## CN range statistics")
-    fmt.Fprintln(&report, "\n| Metric | IPv4 | IPv6 |")
+    fmt.Fprintln(&report, "\n## 中国 IP 网段统计")
+    fmt.Fprintln(&report, "\n| 统计项目 | IPv4 | IPv6 |")
     fmt.Fprintln(&report, "|---|---:|---:|")
-    fmt.Fprintf(&report, "| MaxMind raw ranges | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
-    fmt.Fprintf(&report, "| All sources raw valid ranges | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
-    fmt.Fprintf(&report, "| Merged prefixes before Private | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
-    fmt.Fprintf(&report, "| CN prefixes intersecting Private | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
-    fmt.Fprintf(&report, "| Private prefixes | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
-    fmt.Fprintf(&report, "| Final CN prefixes | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-    fmt.Fprintf(&report, "\nFinal cn.mmdb size: %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
+    fmt.Fprintf(&report, "| MaxMind 原始网段数 | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
+    fmt.Fprintf(&report, "| 所有来源有效原始网段数 | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
+    fmt.Fprintf(&report, "| 排除特殊网段前合并数量 | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
+    fmt.Fprintf(&report, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
+    fmt.Fprintf(&report, "| 特殊网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
+    fmt.Fprintf(&report, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
+    fmt.Fprintf(&report, "\n最终 cn.mmdb 大小： %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
 
-  fmt.Fprintln(&report, "\n## CN sources")
-  fmt.Fprintln(&report, "\n| Source | Family | Status | Raw valid | Normalized prefixes | Invalid |")
+  fmt.Fprintln(&report, "\n## 数据来源明细")
+  fmt.Fprintln(&report, "\n| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 无效条目 |")
   fmt.Fprintln(&report, "|---|---|---|---:|---:|---:|")
   for _, source := range result.Sources {
     name := strings.ReplaceAll(source.Name, "|", "\\|")
-    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d |\n", name, source.Family, source.Status, source.Count, source.Unique, source.Invalid)
+    family := source.Family
+    if family == "ipv4" {
+      family = "IPv4"
+    } else if family == "ipv6" {
+      family = "IPv6"
+    }
+    sourceStatus := source.Status
+    switch sourceStatus {
+    case "success":
+      sourceStatus = "成功"
+    case "failed":
+      sourceStatus = "失败"
+    case "skipped":
+      sourceStatus = "跳过"
+    }
+    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d |\\n", name, family, sourceStatus, source.Count, source.Unique, source.Invalid)
     if source.Error != "" {
       fmt.Fprintf(&report, "\n- %s: %s\n", name, strings.ReplaceAll(source.Error, "\n", " "))
     }
@@ -939,12 +962,12 @@ func writeDatabaseReport(report *strings.Builder, name string, result databaseRe
   if result.Success {
     status = "Success"
   }
-  fmt.Fprintf(report, "- **%s**: %s", name, status)
+  fmt.Fprintf(report, "- **%s**：%s", name, status)
   if result.SHA256 != "" {
-    fmt.Fprintf(report, " — SHA-256: `%s`", result.SHA256)
+    fmt.Fprintf(report, " — SHA-256：`%s`", result.SHA256)
   }
   if result.Error != "" {
-    fmt.Fprintf(report, " — %s", strings.ReplaceAll(result.Error, "\n", " "))
+    fmt.Fprintf(report, " — 错误：%s", strings.ReplaceAll(result.Error, "\n", " "))
   }
   fmt.Fprintln(report)
 }
@@ -1132,9 +1155,9 @@ func publishDatabases(result buildResult) error {
       }
       fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n- Recovered pending Releases: %d\n", branchStatus, recovered)
       if releaseTag != "" {
-        fmt.Fprintf(file, "- Release: [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
+        fmt.Fprintf(file, "- Release 版本： [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
       } else {
-        fmt.Fprintln(file, "- Release: not created (no database selected for publication)")
+        fmt.Fprintln(file, "- Release 版本： not created (no database selected for publication)")
       }
       if cdnFailed {
         fmt.Fprintln(file, "- jsDelivr purge: failed")
