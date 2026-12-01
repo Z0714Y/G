@@ -321,6 +321,8 @@ jobs:
                 *) continue ;;
               esac
 
+              published_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$candidate\" and .draft == false) | .id" | head -n1)"
+              [ -z "$published_id" ] || continue
               release_info="$(gh api "repos/$GITHUB_REPOSITORY/releases/$candidate_id")"
               actual_assets="$(printf '%s' "$release_info" | jq -r '[.assets[].name] | sort | join(",")')"
               [ "$actual_assets" = "$expected_assets" ] || continue
@@ -397,6 +399,11 @@ jobs:
           if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$asn_changed" = "true" ]; }; then
             curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@mmdb/asn.mmdb" || cdn_status=1
           fi
+
+          for draft_id in 464386826 464389885 464391157 464392678 464399299; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$draft_id" >/dev/null 2>&1 || true
+          done
+
           if [ "$cdn_status" -eq 0 ]; then
             echo "- jsDelivr purge: success" >> "$GITHUB_STEP_SUMMARY"
           else
