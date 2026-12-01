@@ -1357,7 +1357,7 @@ func updateToolchain() error {
     "github.com/oschwald/maxminddb-golang/v2",
     "go4.org/netipx",
   }
-  oldGo := runtimeVersion()
+  activeGo := runtimeVersion()
   oldVersions := make(map[string]string, len(modules))
   for _, module := range modules {
     oldVersions[module] = moduleVersion(module)
@@ -1416,13 +1416,7 @@ func updateToolchain() error {
   if err := updateActionReferences(&report); err != nil {
     fmt.Fprintf(&report, "- Status: update failed; existing workflow references retained\n- Reason: %v\n", err)
   }
-  currentGo := runtimeVersion()
-  fmt.Fprintf(&report, "\n### Go toolchain\n- Previous: %s\n- Current: %s\n", oldGo, currentGo)
-  if oldGo == currentGo {
-    fmt.Fprintln(&report, "- Result: unchanged")
-  } else {
-    fmt.Fprintln(&report, "- Result: updated")
-  }
+  fmt.Fprintf(&report, "\n### Go toolchain\n- Active: %s\n", activeGo)
 
   reportText := report.String()
   fmt.Printf("Toolchain update report:\n%s", reportText)
