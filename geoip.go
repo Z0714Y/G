@@ -1359,7 +1359,7 @@ func hashBytes(data []byte) string {
 }
 
 
-// --- 工具链更新模块 ---
+// --- 工具链管理模块 ---
 // --- 工具链管理：Go 依赖与 Actions 版本更新 ---
 func updateToolchain() error {
   modules := []string{
