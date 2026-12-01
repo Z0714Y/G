@@ -153,6 +153,10 @@ func buildCN(sources *[]sourceResult) databaseResult {
   if err := json.Unmarshal(configData, &config); err != nil {
     return fail(err)
   }
+  mergeMaxMindCN, ok := config["mergeMaxMindCN"].(bool)
+  if !ok {
+    return fail(errors.New("config.json: mergeMaxMindCN must be a boolean"))
+  }
 
   inputs, ok := config["input"].([]any)
   if !ok {
@@ -219,6 +223,9 @@ func buildCN(sources *[]sourceResult) databaseResult {
   for index, item := range inputs {
     entry := item.(map[string]any)
     if entry["type"] != "text" {
+      if mergeMaxMindCN && entry["type"] == "cutter" {
+        continue
+      }
       filtered = append(filtered, item)
       continue
     }
