@@ -617,6 +617,7 @@ func publishDatabases(result buildResult) error {
     return err
   }
 
+  published := make(map[string][]byte, 2)
   current := make(map[string][]byte, 2)
   oldHashes := make(map[string]string, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
@@ -625,6 +626,7 @@ func publishDatabases(result buildResult) error {
       return err
     }
     if found {
+      published[name] = data
       current[name] = data
       oldHashes[name] = hashBytes(data)
     }
@@ -661,10 +663,9 @@ func publishDatabases(result buildResult) error {
     return err
   }
 
-  // Publish matching drafts left by an interrupted previous run.
   recovered := 0
   for _, release := range releases {
-    if !release.Draft || !releaseMatches(release, current) {
+    if !release.Draft || !releaseMatches(release, published) {
       continue
     }
     if err := publishRelease(repository, release.ID); err != nil {
@@ -673,10 +674,41 @@ func publishDatabases(result buildResult) error {
     recovered++
   }
 
+  var releaseTag string
+  var pendingRelease githubRelease
+  hasPendingRelease := false
+  if len(releaseFiles) > 0 {
+    pendingRelease, hasPendingRelease = findMatchingDraft(releases, releaseFiles, built)
+    if hasPendingRelease {
+      releaseTag = pendingRelease.TagName
+    } else {
+      releaseTag, err = nextReleaseTag(releases)
+      if err != nil {
+        return err
+      }
+      notes := releaseNotes(result, releaseFiles)
+      args := []string{"release", "create", releaseTag}
+      for _, name := range releaseFiles {
+        args = append(args, filepath.Join("output", name))
+      }
+      args = append(args, "--draft", "--title", releaseTag, "--notes", notes)
+      if _, err := ghCommand(args...); err != nil {
+        return err
+      }
+      releases, err = listReleases(repository)
+      if err != nil {
+        return err
+      }
+      pendingRelease, hasPendingRelease = findRelease(releases, releaseTag, true)
+      if !hasPendingRelease {
+        return fmt.Errorf("draft Release %s was not found after creation", releaseTag)
+      }
+    }
+  }
+
   branchChanged := changed["cn.mmdb"] || changed["asn.mmdb"]
-  var commitSHA string
   if branchChanged || force {
-    commitSHA, err = createDatabaseCommit(repository, branchSHA, branchExists, current)
+    commitSHA, err := createDatabaseCommit(repository, branchSHA, branchExists, current)
     if err != nil {
       return err
     }
@@ -685,36 +717,10 @@ func publishDatabases(result buildResult) error {
     }
   }
 
-  releaseTag := ""
-  if len(releaseFiles) > 0 {
-    tag, err := nextReleaseTag(releases)
-    if err != nil {
+  if hasPendingRelease {
+    if err := publishRelease(repository, pendingRelease.ID); err != nil {
       return err
     }
-    notes := releaseNotes(result, releaseFiles)
-    release, found := matchingDraft(releases, tag, releaseFiles, built)
-    if !found {
-      args := []string{"release", "create", tag}
-      for _, name := range releaseFiles {
-        args = append(args, filepath.Join("output", name))
-      }
-      args = append(args, "--draft", "--title", tag, "--notes", notes)
-      if _, err := ghCommand(args...); err != nil {
-        return err
-      }
-      releases, err = listReleases(repository)
-      if err != nil {
-        return err
-      }
-      release, found = findRelease(releases, tag, true)
-      if !found {
-        return fmt.Errorf("draft Release %s was not found after creation", tag)
-      }
-    }
-    if err := publishRelease(repository, release.ID); err != nil {
-      return err
-    }
-    releaseTag = tag
   }
 
   cdnFailed := false
@@ -952,22 +958,26 @@ func findRelease(releases []githubRelease, tag string, draft bool) (githubReleas
   return githubRelease{}, false
 }
 
-func matchingDraft(releases []githubRelease, tag string, files []string, built map[string]databaseResult) (githubRelease, bool) {
-  release, found := findRelease(releases, tag, true)
-  if !found || len(release.Assets) != len(files) {
-    return githubRelease{}, false
-  }
-  expected := make(map[string]string, len(files))
-  for _, name := range files {
-    expected[name] = "sha256:" + built[name].SHA256
-  }
-  for _, asset := range release.Assets {
-    if expected[asset.Name] == "" || expected[asset.Name] != asset.Digest {
-      return githubRelease{}, false
+func findMatchingDraft(releases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
+  for _, release := range releases {
+    if !release.Draft || len(release.Assets) != len(files) {
+      continue
     }
-    delete(expected, asset.Name)
+    expected := make(map[string]string, len(files))
+    for _, name := range files {
+      expected[name] = "sha256:" + built[name].SHA256
+    }
+    for _, asset := range release.Assets {
+      if expected[asset.Name] == "" || expected[asset.Name] != asset.Digest {
+        break
+      }
+      delete(expected, asset.Name)
+    }
+    if len(expected) == 0 {
+      return release, true
+    }
   }
-  return release, len(expected) == 0
+  return githubRelease{}, false
 }
 
 func releaseMatches(release githubRelease, databases map[string][]byte) bool {
