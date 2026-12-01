@@ -315,6 +315,18 @@ func TestNextReleaseTagCountsLegacyReleasesAfterCumulativeTag(t *testing.T) {
 }
 
 
+func TestNextReleaseTagDoesNotDoubleCountNewFormatTags(t *testing.T) {
+  releases := []githubRelease{
+    {TagName:"2026.12.01.1111.10"},
+    {TagName:"2026.12.02.1112.1"},
+    {TagName:"v2026.12.03.3"},
+  }
+  got := nextReleaseTagAt(releases, time.Date(2026, 12, 4, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  if got != "2026.12.04.1116.1" {
+    t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.04.1116.1")
+  }
+}
+
 func TestParseReleaseTag(t *testing.T) {
   tests := []struct {
     tag string
