@@ -1545,7 +1545,7 @@ func findRelease(releases []githubRelease, tag string, draft bool) (githubReleas
 }
 
 func findMatchingDraftRelease(releases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
-  for _, rel := range fetchReleases {
+  for _, rel := range releases {
     if !rel.Draft || len(rel.Assets) != len(files) {
       continue
     }
