@@ -201,7 +201,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
   }
   texts := make([]map[string]any, 0, len(inputs))
   hasCSV, hasPriv, hasCountryDB := false, false, false
-  cnDB, csvArchive := "", ""
+  cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
     if !ok { return fail(fmt.Errorf("config input %d is invalid", i)) }
@@ -245,6 +245,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
         return fail(errors.New("config.json: duplicate CN Country MMDB input"))
       }
       cnDB, _ = args["path"].(string)
+      cnURL, _ = args["url"].(string)
       if cnDB == "" {
         return fail(errors.New("config.json: CN Country MMDB path is required"))
       }
@@ -253,6 +254,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
       if entry["action"] != "add" { return fail(errors.New("MaxMind CSV input action must be add")) }
       hasCSV = true
       csvArchive, _ = args["archive"].(string)
+      csvURL, _ = args["url"].(string)
       for n, key := range []string{"country", "ipv4", "ipv6"} {
         if value, ok := args[key].(string); ok && value != "" { paths[n] = value }
       }
@@ -269,7 +271,11 @@ func cnBuild(sources *[]sourceResult) databaseResult {
   if !hasCountryDB || cnDB == "" {
     return fail(errors.New("config.json: CN Country MMDB input is required"))
   }
-  if err := checkFile(cnDB); err != nil {
+  if cnURL != "" {
+    if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
+      return fail(fmt.Errorf("Country.mmdb download: %w", err))
+    }
+  } else if err := checkFile(cnDB); err != nil {
     return fail(fmt.Errorf("Country.mmdb: %w", err))
   }
   if !hasCSV && len(texts) == 0 {
@@ -278,6 +284,13 @@ func cnBuild(sources *[]sourceResult) databaseResult {
   if hasCSV {
     if csvArchive == "" {
       return fail(errors.New("config.json: CN CSV archive path is required"))
+    }
+    if csvURL != "" {
+      if err := downloadPrivateFile(csvURL, csvArchive, validateCountryCSVArchive); err != nil {
+        return fail(fmt.Errorf("Country CSV download: %w", err))
+      }
+    } else if err := checkFile(csvArchive); err != nil {
+      return fail(fmt.Errorf("Country CSV archive: %w", err))
     }
     if err := extractCSVArchive(csvArchive); err != nil {
       return fail(fmt.Errorf("Country CSV: %w", err))
@@ -806,7 +819,7 @@ func asnBuild() databaseResult {
   if !ok {
     return fail(errors.New("config.json: input must be an array"))
   }
-  source := ""
+  source, sourceURL := "", ""
   found := false
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
@@ -827,6 +840,7 @@ func asnBuild() databaseResult {
     }
     args, _ := entry["args"].(map[string]any)
     source, _ = args["path"].(string)
+    sourceURL, _ = args["url"].(string)
     if entry["type"] != "maxmindMMDB" || entry["action"] != "copy" || source == "" {
       return fail(errors.New("config.json: ASN input must define a maxmindMMDB copy path"))
     }
@@ -838,7 +852,11 @@ func asnBuild() databaseResult {
   if err != nil {
     return fail(err)
   }
-  if err := checkFile(source); err != nil {
+  if sourceURL != "" {
+    if err := downloadPrivateFile(sourceURL, source, validateASNDatabase); err != nil {
+      return fail(fmt.Errorf("ASN.mmdb download: %w", err))
+    }
+  } else if err := checkFile(source); err != nil {
     return fail(fmt.Errorf("ASN.mmdb: %w", err))
   }
   target := filepath.Join(output.OutputDir, output.OutputName)
@@ -917,6 +935,125 @@ func extractCSVArchive(archivePath string) error {
     info, err := os.Stat(filepath.Join(targetDir, name))
     if err != nil || info.Size() < 100 {
       return fmt.Errorf("%s is missing or too small", name)
+    }
+  }
+  return nil
+}
+
+// --- 私有 MaxMind 文件下载 ---
+// downloadPrivateFile 使用 TOKEN 下载私有仓库文件，验证临时文件后再原子替换目标文件。
+func downloadPrivateFile(uri, path string, validate func(string) error) error {
+  if !strings.HasPrefix(uri, "https://") {
+    return errors.New("download URL must use HTTPS")
+  }
+  token := os.Getenv("TOKEN")
+  if token == "" {
+    return errors.New("TOKEN is not set")
+  }
+  if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+    return err
+  }
+
+  var lastErr error
+  for try := 1; try <= maxSourceRetries; try++ {
+    req, err := http.NewRequest(http.MethodGet, uri, nil)
+    if err != nil {
+      return err
+    }
+    req.Header.Set("Authorization", "Bearer "+token)
+    req.Header.Set("User-Agent", "GeoIP/1.0")
+    resp, err := client.Do(req)
+    if err != nil {
+      lastErr = err
+    } else {
+      body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSourceBytes+1))
+      resp.Body.Close()
+      if readErr != nil {
+        lastErr = readErr
+      } else if resp.StatusCode != http.StatusOK {
+        lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+        if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
+          return lastErr
+        }
+      } else if len(body) == 0 || len(body) > maxSourceBytes {
+        return fmt.Errorf("download is empty or exceeds %d MiB", maxSourceBytes/(1<<20))
+      } else {
+        temp, err := os.CreateTemp(filepath.Dir(path), ".geoip-download-*")
+        if err != nil {
+          return err
+        }
+        tempPath := temp.Name()
+        _, writeErr := temp.Write(body)
+        syncErr := temp.Sync()
+        closeErr := temp.Close()
+        if writeErr != nil || syncErr != nil || closeErr != nil {
+          os.Remove(tempPath)
+          if writeErr != nil {
+            return writeErr
+          }
+          if syncErr != nil {
+            return syncErr
+          }
+          return closeErr
+        }
+        if validate != nil {
+          if err := validate(tempPath); err != nil {
+            os.Remove(tempPath)
+            return fmt.Errorf("download validation: %w", err)
+          }
+        }
+        if err := os.Rename(tempPath, path); err != nil {
+          os.Remove(tempPath)
+          return err
+        }
+        return nil
+      }
+    }
+    if try < maxSourceRetries {
+      time.Sleep(time.Duration(try*2) * time.Second)
+    }
+  }
+  return lastErr
+}
+
+// validateCountryMMDB 确认下载文件是可读取且完整的 Country MMDB。
+func validateCountryMMDB(path string) error {
+  reader, err := maxminddb.Open(path)
+  if err != nil {
+    return err
+  }
+  defer reader.Close()
+  if err := reader.Verify(); err != nil {
+    return err
+  }
+  if !strings.Contains(reader.Metadata.DatabaseType, "Country") {
+    return fmt.Errorf("unexpected MMDB type %q", reader.Metadata.DatabaseType)
+  }
+  return nil
+}
+
+// validateCountryCSVArchive 确认 ZIP 中包含构建所需的三个 Country CSV 文件。
+func validateCountryCSVArchive(path string) error {
+  archive, err := zip.OpenReader(path)
+  if err != nil {
+    return err
+  }
+  defer archive.Close()
+  required := map[string]bool{
+    "GeoLite2-Country-Locations-en.csv": false,
+    "GeoLite2-Country-Blocks-IPv4.csv": false,
+    "GeoLite2-Country-Blocks-IPv6.csv": false,
+  }
+  for _, file := range archive.File {
+    for name := range required {
+      if strings.HasSuffix(file.Name, name) {
+        required[name] = true
+      }
+    }
+  }
+  for name, found := range required {
+    if !found {
+      return fmt.Errorf("archive is missing %s", name)
     }
   }
   return nil
