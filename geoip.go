@@ -394,12 +394,12 @@ func findCNRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
       "continent":mmdbtype.Map{
         "names":maxMindNames(record.Continent.Names),
         "code":mmdbtype.String(record.Continent.Code),
-        "geoname_id":mmdbtype.Uint32(record.Continent.GeoNameID),
+        "geoname_id":mmdbtype.Uint32(uint32(record.Continent.GeoNameID)),
       },
       "country":mmdbtype.Map{
         "names":maxMindNames(record.Country.Names),
         "iso_code":mmdbtype.String(record.Country.ISOCode),
-        "geoname_id":mmdbtype.Uint32(record.Country.GeoNameID),
+        "geoname_id":mmdbtype.Uint32(uint32(record.Country.GeoNameID)),
         "is_in_european_union":mmdbtype.Bool(record.Country.IsInEuropeanUnion),
       },
     }, nil
