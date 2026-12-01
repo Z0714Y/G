@@ -212,6 +212,11 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   texts := make([]map[string]any, 0, len(inputs))
   hasCSV, hasPriv, hasCountryDB := false, false, false
   cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
+  skipCSV := func(err error) {
+    for _, family := range []string{"ipv4", "ipv6"} {
+      *sources = append(*sources, sourceResult{Name:"MaxMind GeoLite2", Family:family, Status:"skipped", Error:err.Error()})
+    }
+  }
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
     if !ok { return fail(fmt.Errorf("config input %d is invalid", i)) }
@@ -301,12 +306,15 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
     if csvArchive == "" {
       return fail(errors.New("config.json: CN CSV archive path is required"))
     }
+    var csvErr error
     if csvURL != "" {
-      if err := downloadPrivateFile(csvURL, csvArchive, extractCSVArchive); err != nil {
-        return fail(fmt.Errorf("Country CSV download: %w", err))
-      }
-    } else if err := extractCSVArchive(csvArchive); err != nil {
-      return fail(fmt.Errorf("Country CSV: %w", err))
+      csvErr = downloadPrivateFile(csvURL, csvArchive, extractCSVArchive)
+    } else {
+      csvErr = extractCSVArchive(csvArchive)
+    }
+    if csvErr != nil {
+      skipCSV(fmt.Errorf("Country CSV: %w", csvErr))
+      hasCSV = false
     }
   }
   output, err := validateOutputConfig(config, "cn")
@@ -317,23 +325,27 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   prior4, prior6 := make([]netip.Prefix, 0), make([]netip.Prefix, 0)
   uniq4, uniq6 := 0, 0
   if hasCSV {
-    count4, count6, unique4, unique6, err := parseMaxMindCountryCSV(paths, bld)
-    if err != nil { return fail(fmt.Errorf("MaxMind CN CSV: %w", err)) }
-    stats.MaxMindIPv4, stats.MaxMindIPv6 = count4, count6
-    stats.InputIPv4 += count4
-    stats.InputIPv6 += count6
-    has4, has6 = count4 > 0, count6 > 0
-    maxSet, setErr := bld.IPSet()
-    if setErr != nil { return fail(setErr) }
-    for _, pfx := range maxSet.Prefixes() {
-      if pfx.Addr().Is4() { prior4 = append(prior4, pfx) } else { prior6 = append(prior6, pfx) }
+    count4, count6, unique4, unique6, csvErr := parseMaxMindCountryCSV(paths, bld)
+    if csvErr != nil {
+      skipCSV(fmt.Errorf("MaxMind CN CSV: %w", csvErr))
+      hasCSV = false
+    } else {
+      stats.MaxMindIPv4, stats.MaxMindIPv6 = count4, count6
+      stats.InputIPv4 += count4
+      stats.InputIPv6 += count6
+      has4, has6 = count4 > 0, count6 > 0
+      maxSet, setErr := bld.IPSet()
+      if setErr != nil { return fail(setErr) }
+      for _, pfx := range maxSet.Prefixes() {
+        if pfx.Addr().Is4() { prior4 = append(prior4, pfx) } else { prior6 = append(prior6, pfx) }
+      }
+      uniq4 += unique4
+      uniq6 += unique6
+      *sources = append(*sources,
+        sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4", Status:"success", Count:count4, Unique:unique4},
+        sourceResult{Name:"MaxMind GeoLite2", Family:"ipv6", Status:"success", Count:count6, Unique:unique6},
+      )
     }
-    uniq4 += unique4
-    uniq6 += unique6
-    *sources = append(*sources,
-      sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4", Status:"success", Count:count4, Unique:unique4},
-      sourceResult{Name:"MaxMind GeoLite2", Family:"ipv6", Status:"success", Count:count6, Unique:unique6},
-    )
   }
 
   type fetchedSource struct { body []byte; err error }
