@@ -132,7 +132,6 @@ func buildCN(sources *[]sourceResult) databaseResult {
   privateDir := filepath.Join("private", "Maxmind")
   countryMMDB := filepath.Join(privateDir, "Country.mmdb")
   if err := verifyFile(countryMMDB); err != nil { return fail(err) }
-  if err := extractCountryCSV(filepath.Join(privateDir, "GeoLite2-Country-CSV.zip")); err != nil { return fail(err) }
 
   data, err := os.ReadFile("config.json")
   if err != nil { return fail(err) }
@@ -140,6 +139,11 @@ func buildCN(sources *[]sourceResult) databaseResult {
   if err := json.Unmarshal(data, &config); err != nil { return fail(err) }
   merge, ok := config["mergeMaxMindCN"].(bool)
   if !ok { return fail(errors.New("config.json: mergeMaxMindCN must be a boolean")) }
+  if merge {
+    if err := extractCountryCSV(filepath.Join(privateDir, "GeoLite2-Country-CSV.zip")); err != nil {
+      return fail(fmt.Errorf("Country CSV: %w", err))
+    }
+  }
   inputs, ok := config["input"].([]any)
   if !ok { return fail(errors.New("config.json: input must be an array")) }
   output, err := countryOutputConfig(config)
@@ -171,7 +175,9 @@ func buildCN(sources *[]sourceResult) databaseResult {
       hasPrivate = true
     }
   }
-  if !hasCSV || !hasPrivate { return fail(errors.New("config.json requires MaxMind CSV and private inputs")) }
+  if !hasPrivate || merge && !hasCSV {
+    return fail(errors.New("config.json requires private input and MaxMind CSV when merging is enabled"))
+  }
 
   builder := new(netipx.IPSetBuilder)
   valid4, valid6 := 0, 0
