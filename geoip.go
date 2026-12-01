@@ -200,22 +200,13 @@ func buildCN(sources *[]sourceResult) databaseResult {
   }
   wg.Wait()
 
-  sourceDir := filepath.Join("output", "sources")
-  if err := os.MkdirAll(sourceDir, 0755); err != nil { return fail(err) }
   for i, entry := range texts {
     args, _ := entry["args"].(map[string]any)
     name, family := fmt.Sprintf("source-%d", i+1), ""
     if value, ok := args["mark"].(string); ok && value != "" { name = value }
     family, _ = args["onlyIPType"].(string)
-    if fetched[i].err == nil {
-      _, fetched[i].err = validateRanges(fetched[i].body, family)
-    }
     if fetched[i].err != nil {
       *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[i].err.Error()})
-      continue
-    }
-    if err := os.WriteFile(filepath.Join(sourceDir, fmt.Sprintf("%02d.txt", i+1)), fetched[i].body, 0644); err != nil {
-      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:err.Error()})
       continue
     }
     count, err := addTextRanges(builder, fetched[i].body, family)
@@ -310,15 +301,41 @@ func addMaxMindBlocks(path, family string, countries map[string]string, builder 
 }
 
 func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (int, error) {
-  count, err := validateRanges(data, family)
-  if err != nil { return 0, err }
-  for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
-    prefix, err := parsePrefix(line)
-    if err != nil { continue }
-    if family == "ipv4" && !prefix.Addr().Is4() || family == "ipv6" && !prefix.Addr().Is6() { continue }
-    builder.AddPrefix(prefix)
+  if family != "ipv4" && family != "ipv6" {
+    return 0, fmt.Errorf("unsupported IP family %q", family)
   }
-  return count, nil
+  source := new(netipx.IPSetBuilder)
+  valid, invalid := 0, 0
+  lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+  for _, line := range lines {
+    line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+    if line == "" || strings.HasPrefix(line, "#") {
+      continue
+    }
+    prefix, err := parsePrefix(line)
+    if err != nil {
+      invalid++
+      continue
+    }
+    if family == "ipv4" && !prefix.Addr().Is4() || family == "ipv6" && !prefix.Addr().Is6() {
+      invalid++
+      continue
+    }
+    source.AddPrefix(prefix)
+    valid++
+  }
+  if valid == 0 {
+    return 0, fmt.Errorf("no valid %s ranges", family)
+  }
+  if invalid > 3 && invalid*20 > valid {
+    return 0, fmt.Errorf("too many invalid lines: %d valid, %d invalid", valid, invalid)
+  }
+  set, err := source.IPSet()
+  if err != nil {
+    return 0, err
+  }
+  builder.AddSet(set)
+  return valid, nil
 }
 
 func parsePrefix(line string) (netip.Prefix, error) {
@@ -616,46 +633,6 @@ func fetchText(uri string) ([]byte, error) {
     }
   }
   return nil, lastErr
-}
-
-// --- IP 网段解析与有效性检查 ---
-// validateRanges rejects malformed or mismatched address families.
-func validateRanges(data []byte, family string) (int, error) {
-  if family != "ipv4" && family != "ipv6" {
-    return 0, fmt.Errorf("unsupported IP family %q", family)
-  }
-  lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-  valid, invalid := 0, 0
-  for _, line := range lines {
-    line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
-    if line == "" || strings.HasPrefix(line, "#") {
-      continue
-    }
-    if index := strings.Index(line, "#"); index >= 0 {
-      line = strings.TrimSpace(line[:index])
-    }
-    prefix, err := netip.ParsePrefix(line)
-    if err != nil {
-      address, addressErr := netip.ParseAddr(line)
-      if addressErr != nil {
-        invalid++
-        continue
-      }
-      prefix = netip.PrefixFrom(address, address.BitLen())
-    }
-    if (family == "ipv4" && !prefix.Addr().Is4()) || (family == "ipv6" && !prefix.Addr().Is6()) {
-      invalid++
-      continue
-    }
-    valid++
-  }
-  if valid == 0 {
-    return 0, fmt.Errorf("no valid %s ranges", family)
-  }
-  if invalid > 3 && invalid*20 > valid {
-    return 0, fmt.Errorf("too many invalid lines: %d valid, %d invalid", valid, invalid)
-  }
-  return valid, nil
 }
 
 // --- 通用文件操作与完整性辅助函数 ---
