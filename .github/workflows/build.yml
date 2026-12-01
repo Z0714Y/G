@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: "0 21 * * *"
   workflow_dispatch:
-    inputs:
-      test_only:
-        description: "true: run tests only; false: build and publish"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -60,7 +54,7 @@ jobs:
           version = next(item["version"] for item in releases if item.get("stable"))
           import os
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"version={version.removeprefix('go')}\n")
+            output.write(f"version={version.removeprefix('go')}\\n")
           PY
 
       - name: Set up latest stable Go
@@ -81,5 +75,4 @@ jobs:
           GO_VERSION: ${{ steps.go.outputs.version }}
           GH_TOKEN: ${{ secrets.TOKEN }}
           FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
-          TEST_ONLY: ${{ inputs.test_only && 'true' || 'false' }}
         run: go run .
