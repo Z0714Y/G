@@ -333,7 +333,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
       defer wg.Done()
       sem <- struct{}{}
       defer func(){ <-sem }()
-      fetched[i].body, fetched[i].err = fetchTextSource(uri)
+      fetched[i].body, fetched[i].err = fetchSource(uri, "")
     }(i, uri)
   }
   wg.Wait()
@@ -948,78 +948,47 @@ func validateCountryMMDB(path string) error {
 // --- 私有 MaxMind 文件下载 ---
 // downloadPrivateFile 使用 TOKEN 下载私有文件，处理临时文件后再原子替换目标文件。
 func downloadPrivateFile(uri, path string, prepare func(string) error) error {
-  if !strings.HasPrefix(uri, "https://") {
-    return errors.New("download URL must use HTTPS")
-  }
   token := os.Getenv("TOKEN")
   if token == "" {
     return errors.New("TOKEN is not set")
   }
+  body, err := fetchSource(uri, token)
+  if err != nil {
+    return err
+  }
   if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
     return err
   }
-
-  var lastErr error
-  for try := 1; try <= maxSourceRetries; try++ {
-    req, err := http.NewRequest(http.MethodGet, uri, nil)
-    if err != nil {
-      return err
-    }
-    req.Header.Set("Authorization", "Bearer "+token)
-    req.Header.Set("User-Agent", "GeoIP/1.0")
-    resp, err := client.Do(req)
-    if err != nil {
-      lastErr = err
-    } else {
-      body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSourceBytes+1))
-      resp.Body.Close()
-      if readErr != nil {
-        lastErr = readErr
-      } else if resp.StatusCode != http.StatusOK {
-        lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-        if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
-          return lastErr
-        }
-      } else if len(body) == 0 || len(body) > maxSourceBytes {
-        return fmt.Errorf("download is empty or exceeds %d MiB", maxSourceBytes/(1<<20))
-      } else {
-        temp, err := os.CreateTemp(filepath.Dir(path), ".geoip-download-*")
-        if err != nil {
-          return err
-        }
-        tempPath := temp.Name()
-        _, writeErr := temp.Write(body)
-        syncErr := temp.Sync()
-        closeErr := temp.Close()
-        if writeErr != nil || syncErr != nil || closeErr != nil {
-          os.Remove(tempPath)
-          if writeErr != nil {
-            return writeErr
-          }
-          if syncErr != nil {
-            return syncErr
-          }
-          return closeErr
-        }
-        if err := prepare(tempPath); err != nil {
-          os.Remove(tempPath)
-          return fmt.Errorf("download validation: %w", err)
-        }
-        if err := os.Rename(tempPath, path); err != nil {
-          os.Remove(tempPath)
-          return err
-        }
-        return nil
-      }
-    }
-    if try < maxSourceRetries {
-      time.Sleep(time.Duration(try*2) * time.Second)
-    }
+  temp, err := os.CreateTemp(filepath.Dir(path), ".geoip-download-*")
+  if err != nil {
+    return err
   }
-  return lastErr
+  tempPath := temp.Name()
+  _, writeErr := temp.Write(body)
+  syncErr := temp.Sync()
+  closeErr := temp.Close()
+  if writeErr != nil || syncErr != nil || closeErr != nil {
+    os.Remove(tempPath)
+    if writeErr != nil {
+      return writeErr
+    }
+    if syncErr != nil {
+      return syncErr
+    }
+    return closeErr
+  }
+  if err := prepare(tempPath); err != nil {
+    os.Remove(tempPath)
+    return fmt.Errorf("download validation: %w", err)
+  }
+  if err := os.Rename(tempPath, path); err != nil {
+    os.Remove(tempPath)
+    return err
+  }
+  return nil
 }
 
-func fetchTextSource(uri string) ([]byte, error) {
+func fetchSource(uri, token string) ([]byte, error) {
   if !strings.HasPrefix(uri, "https://") {
     return nil, errors.New("source URL must use HTTPS")
   }
@@ -1030,6 +999,9 @@ func fetchTextSource(uri string) ([]byte, error) {
       return nil, err
     }
     req.Header.Set("User-Agent", "GeoIP/1.0")
+    if token != "" {
+      req.Header.Set("Authorization", "Bearer "+token)
+    }
     resp, err := client.Do(req)
     if err != nil {
       lastErr = err
@@ -1038,24 +1010,24 @@ func fetchTextSource(uri string) ([]byte, error) {
       resp.Body.Close()
       if readErr != nil {
         lastErr = readErr
-      } else if len(body) > maxSourceBytes {
-        lastErr = fmt.Errorf("source response exceeds the %d MiB limit", maxSourceBytes/(1<<20))
-      } else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-        trimmed := bytes.TrimSpace(body)
-        lower := bytes.ToLower(trimmed)
-        if len(trimmed) == 0 || bytes.HasPrefix(lower, []byte("<!doctype html")) || bytes.HasPrefix(lower, []byte("<html")) {
-          return nil, errors.New("empty or HTML response")
+      } else if len(body) == 0 || len(body) > maxSourceBytes {
+        lastErr = fmt.Errorf("source response is empty or exceeds %d MiB", maxSourceBytes/(1<<20))
+        return nil, lastErr
+      } else if resp.StatusCode == http.StatusOK {
+        trimmed := bytes.ToLower(bytes.TrimSpace(body))
+        if bytes.HasPrefix(trimmed, []byte("<!doctype html")) || bytes.HasPrefix(trimmed, []byte("<html")) {
+          return nil, errors.New("HTML response")
         }
         return body, nil
       } else {
         lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-        if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+        if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
           return nil, lastErr
         }
         if resp.StatusCode == http.StatusTooManyRequests {
           retryAfter := resp.Header.Get("Retry-After")
           delay := time.Duration(0)
-          if seconds, parseErr := time.ParseDuration(retryAfter + "s"); parseErr == nil {
+          if seconds, parseErr := time.ParseDuration(retryAfter+"s"); parseErr == nil {
             delay = seconds
           } else if retryTime, timeErr := http.ParseTime(retryAfter); timeErr == nil {
             delay = time.Until(retryTime)
