@@ -205,6 +205,17 @@ func writeTestMMDB(t *testing.T, path, databaseType string, record mmdbtype.Map)
   }
 }
 
+func TestValidateCountryMMDBRejectsUnexpectedCountryCode(t *testing.T) {
+  path := filepath.Join(t.TempDir(), "cn.mmdb")
+  record := mmdbtype.Map{
+    "country":mmdbtype.Map{"iso_code":mmdbtype.String("US")},
+  }
+  writeTestMMDB(t, path, "GeoLite2-Country", record)
+  if err := validateCountryMMDB(path); err == nil {
+    t.Fatal("expected unexpected country code to be rejected")
+  }
+}
+
 func TestValidateMMDBAcceptsValidASNDatabase(t *testing.T) {
   path := filepath.Join(t.TempDir(), "asn.mmdb")
   record := mmdbtype.Map{
