@@ -534,7 +534,7 @@ func findCNRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
       },
       "country":countryRecord(country),
       "registered_country":countryRecord(record.RegisteredCountry),
-      "represented_country":countryRecord(record.RepresentedCountry),
+      "represented_country":representedCountryRecord(record.RepresentedCountry),
     }, nil
   }
   return nil, errors.New("Country.mmdb contains no CN record")
@@ -547,6 +547,17 @@ func countryRecord(country geoip2.CountryRecord) mmdbtype.Map {
     "geoname_id":mmdbtype.Uint32(uint32(country.GeoNameID)),
     "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),
   }
+}
+
+func representedCountryRecord(country geoip2.RepresentedCountry) mmdbtype.Map {
+  record := countryRecord(geoip2.CountryRecord{
+    Names:country.Names,
+    ISOCode:country.ISOCode,
+    GeoNameID:country.GeoNameID,
+    IsInEuropeanUnion:country.IsInEuropeanUnion,
+  })
+  record["type"] = mmdbtype.String(country.Type)
+  return record
 }
 
 func maxMindNames(names geoip2.Names) mmdbtype.Map {
