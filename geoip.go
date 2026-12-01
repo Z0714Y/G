@@ -133,16 +133,25 @@ func run() error {
   }
 
   result := buildResult{Trigger: trigger}
+  config, configErr := readGeoIPConfig()
   // CN 与 ASN 并行执行；任意一个构建成功，即可继续发布成功的数据库。
   var wg sync.WaitGroup
   wg.Add(2)
   go func() {
     defer wg.Done()
-    result.CN = cnBuild(&result.Sources)
+    if configErr != nil {
+      result.CN = databaseResult{Error: configErr.Error()}
+      return
+    }
+    result.CN = cnBuild(config, &result.Sources)
   }()
   go func() {
     defer wg.Done()
-    result.ASN = asnBuild()
+    if configErr != nil {
+      result.ASN = databaseResult{Error: configErr.Error()}
+      return
+    }
+    result.ASN = asnBuild(config)
   }()
   wg.Wait()
 
@@ -184,13 +193,10 @@ func readGeoIPConfig() (map[string]any, error) {
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
 // cnBuild 汇总已启用的中国 IP 数据源，统计网段并构建、校验最终数据库。
-func cnBuild(sources *[]sourceResult) databaseResult {
+func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   stats := new(cnBuildStats)
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error(), Stats:stats} }
-  config, err := readGeoIPConfig()
-  if err != nil {
-    return fail(err)
-  }
+  var err error
   inputs, ok := config["input"].([]any)
   if !ok {
     return fail(errors.New("config.json: input must be an array"))
@@ -383,8 +389,8 @@ func cnBuild(sources *[]sourceResult) databaseResult {
 
   var errStats error
   *stats, errStats = processCNPrefixes(bld, stats, hasPriv)
-  stats.AggregationIPv4 = maxInt(0, uniq4-stats.MergedIPv4-stats.CrossDuplicateIPv4)
-  stats.AggregationIPv6 = maxInt(0, uniq6-stats.MergedIPv6-stats.CrossDuplicateIPv6)
+  stats.AggregationIPv4 = max(0, uniq4-stats.MergedIPv4-stats.CrossDuplicateIPv4)
+  stats.AggregationIPv6 = max(0, uniq6-stats.MergedIPv6-stats.CrossDuplicateIPv6)
   if errStats != nil { return fail(fmt.Errorf("CN range statistics: %w", errStats)) }
   out := filepath.Join(output.OutputDir, output.OutputName)
   if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
@@ -508,9 +514,10 @@ func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (ra
   source := new(netipx.IPSetBuilder)
   stats := rangeStats{}
   seen := make(map[netip.Prefix]struct{})
-  lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+  data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+  lines := strings.Split(string(data), "\n")
   for _, line := range lines {
-    line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+    line = strings.TrimSpace(line)
     if line == "" || strings.HasPrefix(line, "#") {
       continue
     }
@@ -554,11 +561,6 @@ func comparePrefixes(current, previous []netip.Prefix) (int, int) {
     if foundExact { exact++ } else if foundOverlap { overlap++ }
   }
   return exact, overlap
-}
-
-func maxInt(a, b int) int {
-  if a > b { return a }
-  return b
 }
 
 // parsePrefix 支持 CIDR 和单个 IP 地址，并规范化映射 IPv4 地址、清除网段中的主机位。
@@ -607,14 +609,26 @@ func processCNPrefixes(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePri
   return *stats, nil
 }
 
+var (
+  reservedSetOnce sync.Once
+  reservedSet *netipx.IPSet
+  reservedSetErr error
+)
+
 func reservedIPSet() (*netipx.IPSet, error) {
-  bld := new(netipx.IPSetBuilder)
-  for _, value := range privateCIDRs {
-    pfx, err := netip.ParsePrefix(value)
-    if err != nil { return nil, err }
-    bld.AddPrefix(pfx)
-  }
-  return bld.IPSet()
+  reservedSetOnce.Do(func() {
+    bld := new(netipx.IPSetBuilder)
+    for _, value := range privateCIDRs {
+      pfx, err := netip.ParsePrefix(value)
+      if err != nil {
+        reservedSetErr = err
+        return
+      }
+      bld.AddPrefix(pfx)
+    }
+    reservedSet, reservedSetErr = bld.IPSet()
+  })
+  return reservedSet, reservedSetErr
 }
 
 func countPrefixesByFamily(prefixes []netip.Prefix) (int, int) {
@@ -747,14 +761,28 @@ var privateCIDRs = []string{
   "2620:4f:8000::/48","3fff::/20","5f00::/16","fc00::/7","fe80::/10","ff00::/8",
 }
 
-func validateCNDatabase(path string, includePrivate bool) error {
+func openValidatedMMDB(path, databaseType string) (*maxminddb.Reader, error) {
   reader, err := maxminddb.Open(path)
-  if err != nil { return err }
-  defer reader.Close()
-  if err := reader.Verify(); err != nil { return err }
-  if reader.Metadata.DatabaseType != "GeoLite2-Country" || reader.Metadata.BuildEpoch <= 0 {
-    return errors.New("CN MMDB metadata is invalid")
+  if err != nil {
+    return nil, err
   }
+  if err := reader.Verify(); err != nil {
+    reader.Close()
+    return nil, err
+  }
+  if reader.Metadata.DatabaseType != databaseType || reader.Metadata.BuildEpoch <= 0 {
+    reader.Close()
+    return nil, fmt.Errorf("%s MMDB metadata is invalid", databaseType)
+  }
+  return reader, nil
+}
+
+func validateCNDatabase(path string, includePrivate bool) error {
+  reader, err := openValidatedMMDB(path, "GeoLite2-Country")
+  if err != nil {
+    return err
+  }
+  defer reader.Close()
   hasCN, hasPriv := false, false
   for network := range reader.Networks() {
     var record geoip2.Country
@@ -776,13 +804,11 @@ func validateCNDatabase(path string, includePrivate bool) error {
 }
 
 func validateASNDatabase(path string) error {
-  reader, err := maxminddb.Open(path)
-  if err != nil { return err }
-  defer reader.Close()
-  if err := reader.Verify(); err != nil { return err }
-  if reader.Metadata.DatabaseType != "GeoLite2-ASN" || reader.Metadata.BuildEpoch <= 0 {
-    return errors.New("ASN MMDB metadata is invalid")
+  reader, err := openValidatedMMDB(path, "GeoLite2-ASN")
+  if err != nil {
+    return err
   }
+  defer reader.Close()
   count := 0
   for network := range reader.Networks() {
     var record geoip2.ASN
@@ -802,12 +828,8 @@ func validateASNDatabase(path string) error {
 
 // --- ASN 数据构建与校验 ---
 // asnBuild 独立获取、校验并生成 ASN 数据库，不依赖 CN 数据库构建结果。
-func asnBuild() databaseResult {
+func asnBuild(config map[string]any) databaseResult {
   fail := func(err error) databaseResult { return databaseResult{Error:err.Error()} }
-  config, err := readGeoIPConfig()
-  if err != nil {
-    return fail(err)
-  }
   inputs, ok := config["input"].([]any)
   if !ok {
     return fail(errors.New("config.json: input must be an array"))
@@ -932,18 +954,11 @@ func extractCSVArchive(archivePath string) error {
 
 // validateCountryMMDB 验证 Country 数据库完整性及元数据。
 func validateCountryMMDB(path string) error {
-  reader, err := maxminddb.Open(path)
+  reader, err := openValidatedMMDB(path, "GeoLite2-Country")
   if err != nil {
     return err
   }
-  defer reader.Close()
-  if err := reader.Verify(); err != nil {
-    return err
-  }
-  if reader.Metadata.DatabaseType != "GeoLite2-Country" || reader.Metadata.BuildEpoch <= 0 {
-    return errors.New("Country MMDB metadata is invalid")
-  }
-  return nil
+  return reader.Close()
 }
 
 // --- 私有 MaxMind 文件下载 ---
@@ -1391,10 +1406,7 @@ func publish(result buildResult) error {
     if hasPendingRelease {
       releaseTag = pendingRelease.TagName
     } else {
-      releaseTag, err = nextReleaseTag(releaseList)
-      if err != nil {
-        return err
-      }
+      releaseTag = nextReleaseTag(releaseList)
       notes := buildReleaseNotes(result, releaseFiles)
       args := []string{"release", "create", releaseTag}
       for _, name := range releaseFiles {
@@ -1631,9 +1643,9 @@ func fetchReleases(repo string) ([]githubRelease, error) {
   return releases, nil
 }
 
-func nextReleaseTag(releases []githubRelease) (string, error) {
+func nextReleaseTag(releases []githubRelease) string {
   now := time.Now().In(time.FixedZone("CST", 8*60*60))
-  return nextReleaseTagAt(releases, now), nil
+  return nextReleaseTagAt(releases, now)
 }
 
 // nextReleaseTagAt 生成累计序号和当日序号，同时兼容旧版四段式标签。
