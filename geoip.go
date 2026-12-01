@@ -390,14 +390,14 @@ func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (ra
   if stats.Valid == 0 {
     return stats, fmt.Errorf("no valid %s ranges", family)
   }
-  if stats.Invalid > 3 && stats.Invalid*20 > stats.Valid {
-    return stats, fmt.Errorf("too many invalid lines: %d valid, %d invalid", stats.Valid, stats.Invalid)
-  }
   set, err := source.IPSet()
   if err != nil {
     return stats, err
   }
   stats.Unique = len(set.Prefixes())
+  if stats.Invalid > 3 && stats.Invalid*20 > stats.Valid {
+    return stats, fmt.Errorf("too many invalid lines: %d valid, %d invalid", stats.Valid, stats.Invalid)
+  }
   builder.AddSet(set)
   return stats, nil
 }
@@ -824,7 +824,7 @@ func writeSummary(result buildResult) {
     fmt.Fprintf(file, "| MaxMind raw ranges | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
     fmt.Fprintf(file, "| All sources raw valid ranges | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
     fmt.Fprintf(file, "| Merged prefixes before Private | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
-    fmt.Fprintf(file, "| Prefixes overlapping Private | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
+    fmt.Fprintf(file, "| Merged CN prefixes intersecting Private | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(file, "| Private prefixes written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(file, "| Final CN prefixes | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
     fmt.Fprintf(file, "\nFinal cn.mmdb size: %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
