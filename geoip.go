@@ -18,6 +18,7 @@ import (
   "os/exec"
   "path/filepath"
   "regexp"
+  "sort"
   "strconv"
   "strings"
   "sync"
@@ -76,8 +77,9 @@ type cnBuildStats struct {
 }
 
 type databaseResult struct {
-  Success bool          `json:"success"`
-  Path    string        `json:"path,omitempty"`
+  Success  bool          `json:"success"`
+  Disabled bool          `json:"disabled,omitempty"`
+  Path     string        `json:"path,omitempty"`
   SHA256  string        `json:"sha256,omitempty"`
   Error   string        `json:"error,omitempty"`
   Stats   *cnBuildStats `json:"stats,omitempty"`
@@ -95,6 +97,8 @@ type buildResult struct {
 const (
   maxSourceBytes = 64 * 1024 * 1024
   maxPrivateSourceBytes = 256 * 1024 * 1024
+  maxArchiveEntryBytes = 256 * 1024 * 1024
+  maxArchiveBytes = 512 * 1024 * 1024
   maxDatabaseBytes = 512 * 1024 * 1024
   maxHTTPAttempts = 3
   maxSourceWorkers = 4
@@ -575,15 +579,48 @@ func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (ra
 
 func comparePrefixes(current, previous []netip.Prefix) (int, int) {
   exact, overlap := 0, 0
-  for _, pfx := range current {
-    foundExact, foundOverlap := false, false
-    for _, old := range previous {
-      if !prefixesOverlap(pfx, old) { continue }
-      if pfx == old { foundExact = true } else { foundOverlap = true }
+  seen := make(map[netip.Prefix]struct{}, len(previous))
+  for _, pfx := range previous {
+    seen[pfx] = struct{}{}
+  }
+  sort.Slice(previous, func(i, j int) bool {
+    if cmp := previous[i].Addr().Compare(previous[j].Addr()); cmp != 0 {
+      return cmp < 0
     }
-    if foundExact { exact++ } else if foundOverlap { overlap++ }
+    return previous[i].Bits() < previous[j].Bits()
+  })
+
+  for _, pfx := range current {
+    if _, ok := seen[pfx]; ok {
+      exact++
+      continue
+    }
+    found := false
+    for bits := pfx.Bits() - 1; bits >= 0; bits-- {
+      if _, ok := seen[netip.PrefixFrom(pfx.Addr(), bits).Masked()]; ok {
+        found = true
+        break
+      }
+    }
+    if !found {
+      i := sort.Search(len(previous), func(i int) bool {
+        return previous[i].Addr().Compare(pfx.Addr()) >= 0
+      })
+      for ; i < len(previous) && pfx.Contains(previous[i].Addr()); i++ {
+        found = true
+        break
+      }
+    }
+    if found {
+      overlap++
+    }
   }
   return exact, overlap
+}
+
+func archiveEntrySizeAllowed(total, size uint64) bool {
+  limit := uint64(maxArchiveBytes)
+  return size <= uint64(maxArchiveEntryBytes) && total <= limit && size <= limit-total
 }
 
 // parsePrefix 支持 CIDR 和单个 IP 地址，并规范化映射 IPv4 地址、清除网段中的主机位。
@@ -850,7 +887,7 @@ func asnBuild(config map[string]any) databaseResult {
     return fail(errors.New("config.json: input must be an array"))
   }
   source, sourceURL := "", ""
-  found := false
+  found, disabled := false, false
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
     if !ok {
@@ -865,8 +902,12 @@ func asnBuild(config map[string]any) databaseResult {
     }
     found = true
     enabled, ok := entry["enabled"].(bool)
-    if !ok || !enabled {
-      return fail(errors.New("config.json: ASN input must be enabled"))
+    if !ok {
+      return fail(errors.New("config.json: ASN input enabled must be a boolean"))
+    }
+    if !enabled {
+      disabled = true
+      continue
     }
     args, _ := entry["args"].(map[string]any)
     source, _ = args["path"].(string)
@@ -877,6 +918,9 @@ func asnBuild(config map[string]any) databaseResult {
   }
   if !found {
     return fail(errors.New("config.json: missing ASN input"))
+  }
+  if disabled {
+    return databaseResult{Disabled: true}
   }
   output, err := validateOutputConfig(config, "asn")
   if err != nil {
@@ -919,6 +963,7 @@ func extractCSVArchive(archivePath string) error {
     return err
   }
 
+  var totalSize uint64
   for _, file := range archive.File {
     base := filepath.Base(file.Name)
     if _, ok := wanted[base]; !ok {
@@ -927,8 +972,8 @@ func extractCSVArchive(archivePath string) error {
     if wanted[base] {
       return fmt.Errorf("duplicate %s in archive", base)
     }
-    if file.UncompressedSize64 > 256<<20 {
-      return fmt.Errorf("%s exceeds the 256 MiB limit", base)
+    if !archiveEntrySizeAllowed(totalSize, file.UncompressedSize64) {
+      return fmt.Errorf("%s exceeds the archive extraction size limit", base)
     }
     reader, err := file.Open()
     if err != nil {
@@ -939,7 +984,11 @@ func extractCSVArchive(archivePath string) error {
       reader.Close()
       return err
     }
-    written, copyErr := io.Copy(target, io.LimitReader(reader, (256<<20)+1))
+    limit := uint64(maxArchiveBytes) - totalSize
+    if limit > maxArchiveEntryBytes {
+      limit = maxArchiveEntryBytes
+    }
+    written, copyErr := io.Copy(target, io.LimitReader(reader, int64(limit)+1))
     closeErr := target.Close()
     reader.Close()
     if copyErr != nil {
@@ -948,9 +997,10 @@ func extractCSVArchive(archivePath string) error {
     if closeErr != nil {
       return closeErr
     }
-    if written > 256<<20 {
-      return fmt.Errorf("%s exceeds the 256 MiB limit", base)
+    if uint64(written) > limit {
+      return fmt.Errorf("%s exceeds the archive extraction size limit", base)
     }
+    totalSize += uint64(written)
     wanted[base] = true
   }
 
@@ -1184,10 +1234,14 @@ func writeJobSummary(result buildResult) {
   defer file.Close()
 
   status := "Success"
-  if !result.CN.Success && !result.ASN.Success {
+  cnFailed := !result.CN.Success && !result.CN.Disabled
+  asnFailed := !result.ASN.Success && !result.ASN.Disabled
+  if cnFailed && asnFailed {
     status = "Failed"
-  } else if !result.CN.Success || !result.ASN.Success {
+  } else if cnFailed || asnFailed {
     status = "Partial Success"
+  } else if !result.CN.Success && !result.ASN.Success {
+    status = "Disabled"
   }
   fmt.Fprintf(file, "## GeoIP build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
   writeDatabaseSummary(file, "cn.mmdb", result.CN)
@@ -1230,10 +1284,14 @@ func writeJobSummary(result buildResult) {
 func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string, now time.Time) string {
   var report strings.Builder
   status := "成功"
-  if !result.CN.Success && !result.ASN.Success {
+  cnFailed := !result.CN.Success && !result.CN.Disabled
+  asnFailed := !result.ASN.Success && !result.ASN.Disabled
+  if cnFailed && asnFailed {
     status = "失败"
-  } else if !result.CN.Success || !result.ASN.Success {
+  } else if cnFailed || asnFailed {
     status = "部分成功"
+  } else if !result.CN.Success && !result.ASN.Success {
+    status = "已禁用"
   }
 
   trigger := result.Trigger
@@ -1318,6 +1376,8 @@ func writeDatabaseReport(report *strings.Builder, name string, result databaseRe
   status := "失败"
   if result.Success {
     status = "成功"
+  } else if result.Disabled {
+    status = "已禁用"
   }
   fmt.Fprintf(report, "- **%s**：%s", name, status)
   if result.Size > 0 {
@@ -1336,6 +1396,8 @@ func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
   status := "Failed"
   if result.Success {
     status = "Success"
+  } else if result.Disabled {
+    status = "Disabled"
   }
   fmt.Fprintf(file, "- **%s**: %s", name, status)
   if result.Size > 0 {
