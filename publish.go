@@ -358,6 +358,7 @@ func nextReleaseTag(releases []githubRelease) (string, error) {
 func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
   date := now.Format("2006.01.02")
   dailyMax := make(map[string]int)
+  legacyDailyMax := make(map[string]int)
   cumulativeMax, cumulativeDate := 0, ""
 
   for _, release := range releases {
@@ -368,13 +369,16 @@ func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
     if daily > dailyMax[releaseDate] {
       dailyMax[releaseDate] = daily
     }
+    if cumulative == 0 && daily > legacyDailyMax[releaseDate] {
+      legacyDailyMax[releaseDate] = daily
+    }
     if cumulative > cumulativeMax || cumulative == cumulativeMax && releaseDate > cumulativeDate {
       cumulativeMax, cumulativeDate = cumulative, releaseDate
     }
   }
 
   cumulativeTotal := cumulativeMax
-  for releaseDate, daily := range dailyMax {
+  for releaseDate, daily := range legacyDailyMax {
     if releaseDate > cumulativeDate {
       cumulativeTotal += daily
     }
