@@ -633,11 +633,7 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
   defer source.Close()
-  if source.Metadata.DatabaseType != "GeoLite2-Country" {
-    return fmt.Errorf("unexpected source database type %q", source.Metadata.DatabaseType)
-  }
   epoch := int64(source.Metadata.BuildEpoch)
-  if epoch <= 0 { return errors.New("Country.mmdb has invalid build epoch") }
   record, err := findChinaRecord(source)
   if err != nil { return err }
 
@@ -950,8 +946,8 @@ func validateCountryMMDB(path string) error {
 }
 
 // --- 私有 MaxMind 文件下载 ---
-// downloadPrivateFile 使用 TOKEN 下载私有仓库文件，验证临时文件后再原子替换目标文件。
-func downloadPrivateFile(uri, path string, validate func(string) error) error {
+// downloadPrivateFile 使用 TOKEN 下载私有文件，处理临时文件后再原子替换目标文件。
+func downloadPrivateFile(uri, path string, prepare func(string) error) error {
   if !strings.HasPrefix(uri, "https://") {
     return errors.New("download URL must use HTTPS")
   }
@@ -1005,11 +1001,9 @@ func downloadPrivateFile(uri, path string, validate func(string) error) error {
           }
           return closeErr
         }
-        if validate != nil {
-          if err := validate(tempPath); err != nil {
-            os.Remove(tempPath)
-            return fmt.Errorf("download validation: %w", err)
-          }
+        if err := prepare(tempPath); err != nil {
+          os.Remove(tempPath)
+          return fmt.Errorf("download validation: %w", err)
         }
         if err := os.Rename(tempPath, path); err != nil {
           os.Remove(tempPath)
