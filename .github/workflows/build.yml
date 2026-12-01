@@ -1,0 +1,291 @@
+name: build.yml
+
+on:
+  schedule:
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: geodb-main-mmdb-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout GeoDB
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Checkout private MaxMind data
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: Z0714Y/Y
+          ref: main
+          path: private
+          token: ${{ secrets.TOKEN }}
+          sparse-checkout: |
+            /Maxmind/ASN.mmdb
+            /Maxmind/Country.mmdb
+            /Maxmind/GeoLite2-Country-CSV.zip
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Resolve latest stable Go
+        id: go
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+
+          request = urllib.request.Request(
+            "https://go.dev/dl/?mode=json",
+            headers={"User-Agent": "GeoDB"}
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+            releases = json.load(response)
+
+          version = next(item["version"] for item in releases if item.get("stable"))
+          with open("${GITHUB_OUTPUT}", "a", encoding="utf-8") as output:
+            output.write(f"version={version.removeprefix('go')}\n")
+          PY
+
+      - name: Set up latest stable Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          check-latest: true
+          cache: true
+
+      - name: Update Go tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod edit -go="${{ steps.go.outputs.version }}"
+
+          update_tool() {
+            local module="$1"
+            local command="$2"
+            local backup
+            backup="$(mktemp -d)"
+            cp go.mod "$backup/go.mod"
+            cp go.sum "$backup/go.sum" 2>/dev/null || true
+
+            if go get -tool "$module@latest" && go mod tidy && go tool $command -h >/dev/null 2>&1 && go test ./...; then
+              echo "Updated $module"
+            else
+              cp "$backup/go.mod" go.mod
+              if [ -f "$backup/go.sum" ]; then
+                cp "$backup/go.sum" go.sum
+              else
+                rm -f go.sum
+              fi
+              echo "Retained previous version of $module"
+            fi
+            rm -rf "$backup"
+          }
+
+          update_tool github.com/Loyalsoldier/geoip "geoip convert"
+          update_tool github.com/maxmind/mmdbverify mmdbverify
+
+          go mod tidy
+          go test ./...
+
+      - name: Update GitHub Actions versions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import urllib.request
+
+          path = ".github/workflows/build.yml"
+          with open(path, encoding="utf-8") as file:
+            content = file.read()
+
+          for repository in ("actions/checkout", "actions/setup-go"):
+            request = urllib.request.Request(
+              f"https://api.github.com/repos/{repository}/releases/latest",
+              headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {__import__('os').environ['GH_TOKEN']}",
+                "X-GitHub-Api-Version": "2022-11-28"
+              }
+            )
+            with urllib.request.urlopen(request, timeout=30) as response:
+              release = json.load(response)
+            if release.get("draft") or release.get("prerelease"):
+              raise RuntimeError(f"{repository} latest release is not stable")
+            tag = release["tag_name"]
+            content, count = re.subn(
+              rf"(uses:\s+{re.escape(repository)})@[^\s]+",
+              rf"\1@{tag}",
+              content
+            )
+            if count == 0:
+              raise RuntimeError(f"Could not update {repository}")
+
+          with open(path, "w", encoding="utf-8") as file:
+            file.write(content)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- go.mod go.sum .github/workflows/build.yml; then
+            git add go.mod go.sum .github/workflows/build.yml
+            git commit -m "Update build tools"
+            git push origin HEAD:main
+          fi
+
+      - name: Build and validate databases
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: go run .
+
+      - name: Publish databases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN }}
+          TOKEN: ${{ secrets.TOKEN }}
+          FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          result="output/build.json"
+          cn_ok="$(jq -r '.cn.success' "$result")"
+          asn_ok="$(jq -r '.asn.success' "$result")"
+          force="$FORCE_PUBLISH"
+
+          if [ "$cn_ok" != "true" ] && [ "$asn_ok" != "true" ]; then
+            echo "No database passed validation; publication skipped."
+            echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
+            echo "No database passed validation." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh auth setup-git
+          work="$(mktemp -d)"
+          if git ls-remote --exit-code origin refs/heads/mmdb >/dev/null 2>&1; then
+            git clone --quiet --branch mmdb --single-branch "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$work/mmdb"
+          else
+            mkdir "$work/mmdb"
+            git -C "$work/mmdb" init -b mmdb
+            git -C "$work/mmdb" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          fi
+
+          publish="$work/mmdb"
+          old_cn=""
+          old_asn=""
+          if [ -f "$publish/cn.mmdb" ]; then
+            old_cn="$(sha256sum "$publish/cn.mmdb" | cut -d' ' -f1)"
+            cp "$publish/cn.mmdb" "$work/old-cn.mmdb"
+          fi
+          if [ -f "$publish/asn.mmdb" ]; then
+            old_asn="$(sha256sum "$publish/asn.mmdb" | cut -d' ' -f1)"
+            cp "$publish/asn.mmdb" "$work/old-asn.mmdb"
+          fi
+
+          new_cn=""
+          new_asn=""
+          if [ "$cn_ok" = "true" ]; then
+            new_cn="$(jq -r '.cn.sha256' "$result")"
+          fi
+          if [ "$asn_ok" = "true" ]; then
+            new_asn="$(jq -r '.asn.sha256' "$result")"
+          fi
+
+          cn_changed=false
+          asn_changed=false
+          if [ "$cn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$new_cn" != "$old_cn" ]; }; then
+            cn_changed=true
+          fi
+          if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$new_asn" != "$old_asn" ]; }; then
+            asn_changed=true
+          fi
+
+          release_files=()
+          if [ "$cn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$cn_changed" = "true" ]; }; then
+            release_files+=("$GITHUB_WORKSPACE/output/cn.mmdb")
+          fi
+          if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$asn_changed" = "true" ]; }; then
+            release_files+=("$GITHUB_WORKSPACE/output/asn.mmdb")
+          fi
+
+          find "$publish" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          if [ "$cn_ok" = "true" ]; then
+            cp output/cn.mmdb "$publish/cn.mmdb"
+          elif [ -f "$work/old-cn.mmdb" ]; then
+            cp "$work/old-cn.mmdb" "$publish/cn.mmdb"
+          fi
+          if [ "$asn_ok" = "true" ]; then
+            cp output/asn.mmdb "$publish/asn.mmdb"
+          elif [ -f "$work/old-asn.mmdb" ]; then
+            cp "$work/old-asn.mmdb" "$publish/asn.mmdb"
+          fi
+
+          branch_changed=false
+          if [ "$cn_changed" = "true" ] || [ "$asn_changed" = "true" ]; then
+            branch_changed=true
+          fi
+          if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
+            git -C "$publish" config user.name "github-actions[bot]"
+            git -C "$publish" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$publish" add -A
+            git -C "$publish" commit --allow-empty -m "Update MMDB databases"
+          fi
+
+          tag=""
+          if [ "${#release_files[@]}" -gt 0 ]; then
+            date_part="$(TZ=Asia/Shanghai date +%Y.%m.%d)"
+            existing="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name' || true)"
+            sequence=1
+            while printf '%s\n' "$existing" | grep -qx "v$date_part.$sequence"; do
+              sequence=$((sequence + 1))
+            done
+            tag="v$date_part.$sequence"
+
+            built_at="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
+            notes="Build time: $built_at\nTrigger: $GITHUB_EVENT_NAME\n"
+            if [ "$cn_ok" = "true" ]; then
+              notes="$notes\ncn.mmdb SHA-256: $new_cn"
+            fi
+            if [ "$asn_ok" = "true" ]; then
+              notes="$notes\nasn.mmdb SHA-256: $new_asn"
+            fi
+            gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
+          fi
+
+          if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
+            git -C "$publish" push origin mmdb
+          fi
+
+          if [ -n "$tag" ]; then
+            gh release edit "$tag" --draft=false
+          fi
+
+          echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
+          echo "- mmdb branch: $([ "$branch_changed" = "true" ] || [ "$force" = "true" ] && echo updated || echo unchanged)" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$tag" ]; then
+            echo "- Release: [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Release: not created (no changed database)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          cdn_status=0
+          if [ "$cn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$cn_changed" = "true" ]; }; then
+            curl --fail --silent --show-error --retry 2 -X POST "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@mmdb/cn.mmdb" || cdn_status=1
+          fi
+          if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$asn_changed" = "true" ]; }; then
+            curl --fail --silent --show-error --retry 2 -X POST "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@mmdb/asn.mmdb" || cdn_status=1
+          fi
+          if [ "$cdn_status" -eq 0 ]; then
+            echo "- jsDelivr purge: success" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- jsDelivr purge: failed" >> "$GITHUB_STEP_SUMMARY"
+          fi
