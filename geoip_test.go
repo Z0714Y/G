@@ -70,12 +70,12 @@ func TestAddMaxMindCN(t *testing.T) {
     }
   }
   builder := new(netipx.IPSetBuilder)
-  count, err := addMaxMindCN(paths, builder)
+  count4, count6, err := addMaxMindCN(paths, builder)
   if err != nil {
     t.Fatal(err)
   }
-  if count != 2 {
-    t.Fatalf("count = %d, want 2", count)
+  if count4 != 1 || count6 != 1 {
+    t.Fatalf("counts = %d/%d, want 1/1", count4, count6)
   }
   set, err := builder.IPSet()
   if err != nil {
