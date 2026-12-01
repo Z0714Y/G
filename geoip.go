@@ -98,7 +98,10 @@ const maxDatabaseBytes = 512 * 1024 * 1024
 const maxHTTPRetries = 3
 const maxSourceWorkers = 4
 
-var client = &http.Client{Timeout: 45 * time.Second}
+var (
+  client = &http.Client{Timeout: 45 * time.Second}
+  errUnsafeRedirect = errors.New("unsafe HTTP redirect")
+)
 
 // --- 程序入口与整体流程调度 ---
 func main() {
@@ -1044,8 +1047,28 @@ func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, 
       req.Header.Set("Authorization", "Bearer "+token)
     }
 
-    resp, err := client.Do(req)
+    requestClient := *client
+    checkRedirect := requestClient.CheckRedirect
+    requestClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+      if next.URL.Scheme != "https" {
+        return fmt.Errorf("%w: HTTPS required", errUnsafeRedirect)
+      }
+      if token != "" && len(via) > 0 && next.URL.Host != via[0].URL.Host {
+        return fmt.Errorf("%w: authenticated request cannot change host", errUnsafeRedirect)
+      }
+      if checkRedirect != nil {
+        return checkRedirect(next, via)
+      }
+      if len(via) >= 10 {
+        return errors.New("stopped after 10 redirects")
+      }
+      return nil
+    }
+    resp, err := requestClient.Do(req)
     if err != nil {
+      if errors.Is(err, errUnsafeRedirect) {
+        return nil, 0, err
+      }
       lastErr = err
     } else {
       body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
