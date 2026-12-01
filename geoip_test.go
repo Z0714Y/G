@@ -5,6 +5,7 @@ import (
   "os"
   "path/filepath"
   "testing"
+  "time"
 
   "github.com/maxmind/mmdbwriter"
   "github.com/maxmind/mmdbwriter/mmdbtype"
@@ -238,6 +239,54 @@ func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
     }
     if !found {
       t.Errorf("no network found for %s", check.address)
+    }
+  }
+}
+
+
+func TestNextReleaseTagCountsLegacyDailySequences(t *testing.T) {
+  releases := []githubRelease{
+    {TagName:"v2026.11.30.4"},
+    {TagName:"v2026.12.01.1"},
+    {TagName:"v2026.12.01.5"},
+    {TagName:"v2026.12.01.9"},
+  }
+  got := nextReleaseTagAt(releases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  if got != "2026.12.01.14.10" {
+    t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.14.10")
+  }
+}
+
+func TestNextReleaseTagContinuesCumulativeAndDailySequences(t *testing.T) {
+  releases := []githubRelease{
+    {TagName:"v2026.12.01.9"},
+    {TagName:"2026.12.01.1111.3"},
+    {TagName:"2026.11.30.1110.8"},
+  }
+  got := nextReleaseTagAt(releases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  if got != "2026.12.01.1112.4" {
+    t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.1112.4")
+  }
+}
+
+func TestParseReleaseTag(t *testing.T) {
+  tests := []struct {
+    tag string
+    date string
+    cumulative int
+    daily int
+    ok bool
+  }{
+    {tag:"v2026.12.01.9", date:"2026.12.01", daily:9, ok:true},
+    {tag:"2026.12.01.1111.3", date:"2026.12.01", cumulative:1111, daily:3, ok:true},
+    {tag:"v2026.13.01.9", ok:false},
+    {tag:"2026.12.01.0.3", ok:false},
+    {tag:"2026.12.01.1111.0", ok:false},
+  }
+  for _, test := range tests {
+    date, cumulative, daily, ok := parseReleaseTag(test.tag)
+    if date != test.date || cumulative != test.cumulative || daily != test.daily || ok != test.ok {
+      t.Errorf("parseReleaseTag(%q) = %q, %d, %d, %t", test.tag, date, cumulative, daily, ok)
     }
   }
 }
