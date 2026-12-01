@@ -181,7 +181,7 @@ jobs:
             git clone --quiet --branch mmdb --single-branch "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$work/mmdb"
           else
             mkdir "$work/mmdb"
-            git -C "$work/mmdb" init -b mmdb
+            git -C "$work/mmdb" init --object-format=sha1 -b mmdb
             git -C "$work/mmdb" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           fi
 
@@ -254,17 +254,57 @@ jobs:
             while printf '%s\n' "$existing" | grep -qx "v$date_part.$sequence"; do
               sequence=$((sequence + 1))
             done
-            tag="v$date_part.$sequence"
+            tag=""
+            expected_assets="$(printf '%s\\n' "${release_files[@]}" | xargs -n1 basename | sort | paste -sd, -)"
+            drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == true) | .tag_name')"
+            while IFS= read -r candidate; do
+              [ -n "$candidate" ] || continue
+              case "$candidate" in
+                "v$date_part".*) ;;
+                *) continue ;;
+              esac
+              release_info="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$candidate")"
+              actual_assets="$(printf '%s' "$release_info" | jq -r '[.assets[].name] | sort | join(",")')"
+              [ "$actual_assets" = "$expected_assets" ] || continue
+              matches=true
+              if [ "$cn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$cn_changed" = "true" ]; }; then
+                digest="$(printf '%s' "$release_info" | jq -r '.assets[] | select(.name == "cn.mmdb") | .digest')"
+                [ "$digest" = "sha256:$new_cn" ] || matches=false
+              fi
+              if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$asn_changed" = "true" ]; }; then
+                digest="$(printf '%s' "$release_info" | jq -r '.assets[] | select(.name == "asn.mmdb") | .digest')"
+                [ "$digest" = "sha256:$new_asn" ] || matches=false
+              fi
+              if [ "$matches" = "true" ]; then
+                tag="$candidate"
+                break
+              fi
+            done <<< "$drafts"
+
+            if [ -z "$tag" ]; then
+              existing="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name' || true)"
+              sequence=1
+              while printf '%s\\n' "$existing" | grep -qx "v$date_part.$sequence"; do
+                sequence=$((sequence + 1))
+              done
+              tag="v$date_part.$sequence"
+            fi
 
             built_at="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
             notes="$(printf 'Build time: %s\nTrigger: %s\n' "$built_at" "$GITHUB_EVENT_NAME")"
-            if [ "$cn_ok" = "true" ]; then
-              notes="$(printf '%s\ncn.mmdb SHA-256: %s' "$notes" "$new_cn")"
+            if [ "$cn_changed" = "true" ] || [ "$force" = "true" ]; then
+              if [ "$cn_ok" = "true" ]; then
+                notes="$(printf '%s\ncn.mmdb SHA-256: %s' "$notes" "$new_cn")"
+              fi
             fi
-            if [ "$asn_ok" = "true" ]; then
-              notes="$(printf '%s\nasn.mmdb SHA-256: %s' "$notes" "$new_asn")"
+            if [ "$asn_changed" = "true" ] || [ "$force" = "true" ]; then
+              if [ "$asn_ok" = "true" ]; then
+                notes="$(printf '%s\nasn.mmdb SHA-256: %s' "$notes" "$new_asn")"
+              fi
             fi
-            gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
+            fi
           fi
 
           if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
