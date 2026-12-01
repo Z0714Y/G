@@ -177,17 +177,17 @@ jobs:
 
           gh auth setup-git
           work="$(mktemp -d)"
+          branch_exists=false
+          branch_sha=""
           if git ls-remote --exit-code origin refs/heads/mmdb >/dev/null 2>&1; then
+            branch_exists=true
             git clone --quiet --branch mmdb --single-branch "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$work/mmdb"
+            branch_sha="$(git -C "$work/mmdb" rev-parse HEAD)"
           else
             mkdir "$work/mmdb"
-            git -C "$work/mmdb" init --object-format=sha1 -b mmdb
-            git -C "$work/mmdb" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           fi
 
           publish="$work/mmdb"
-          echo "Main Git object format: $(git rev-parse --show-object-format)"
-          echo "MMDB Git object format: $(git -C "$publish" rev-parse --show-object-format)"
           old_cn=""
           old_asn=""
           if [ -f "$publish/cn.mmdb" ]; then
@@ -242,10 +242,45 @@ jobs:
             branch_changed=true
           fi
           if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
-            git -C "$publish" config user.name "github-actions[bot]"
-            git -C "$publish" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git -C "$publish" add -A
-            git -C "$publish" commit --allow-empty -m "Update MMDB databases"
+            create_blob() {
+              local file="$1"
+              local encoded="$2"
+              base64 -w0 "$file" > "$encoded"
+              jq -n --rawfile content "$encoded" '{content:$content,encoding:"base64"}' |
+                gh api --method POST "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq '.sha'
+            }
+
+            cn_blob=""
+            asn_blob=""
+            if [ -f "$publish/cn.mmdb" ]; then
+              cn_blob="$(create_blob "$publish/cn.mmdb" "$work/cn.base64")"
+            fi
+            if [ -f "$publish/asn.mmdb" ]; then
+              asn_blob="$(create_blob "$publish/asn.mmdb" "$work/asn.base64")"
+            fi
+
+            tree_payload="$(jq -n --arg cn "$cn_blob" --arg asn "$asn_blob" '{
+              tree: [
+                (if $cn == "" then empty else {path:"cn.mmdb",mode:"100644",type:"blob",sha:$cn} end),
+                (if $asn == "" then empty else {path:"asn.mmdb",mode:"100644",type:"blob",sha:$asn} end)
+              ]
+            }')"
+            tree_sha="$(printf '%s' "$tree_payload" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/trees" --input - --jq '.sha')"
+
+            if [ -n "$branch_sha" ]; then
+              commit_payload="$(jq -n --arg message "Update MMDB databases" --arg tree "$tree_sha" --arg parent "$branch_sha" '{message:$message,tree:$tree,parents:[$parent]}')"
+            else
+              commit_payload="$(jq -n --arg message "Add MMDB databases" --arg tree "$tree_sha" '{message:$message,tree:$tree,parents:[]}')"
+            fi
+            commit_sha="$(printf '%s' "$commit_payload" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/commits" --input - --jq '.sha')"
+
+            if [ "$branch_exists" = "true" ]; then
+              ref_payload="$(jq -n --arg sha "$commit_sha" '{sha:$sha,force:false}')"
+              printf '%s' "$ref_payload" | gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/mmdb" --input - >/dev/null
+            else
+              ref_payload="$(jq -n --arg sha "$commit_sha" '{ref:"refs/heads/mmdb",sha:$sha}')"
+              printf '%s' "$ref_payload" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --input - >/dev/null
+            fi
           fi
 
           tag=""
