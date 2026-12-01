@@ -178,10 +178,14 @@ jobs:
           work="$(mktemp -d)"
           branch_exists=false
           branch_sha=""
+          mkdir -p "$work/mmdb"
           if branch_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/mmdb" --jq '.object.sha' 2>/dev/null)"; then
             branch_exists=true
-          else
-            mkdir "$work/mmdb"
+            for database in cn.mmdb asn.mmdb; do
+              curl --fail --silent --show-error --retry 2 \
+                "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/mmdb/$database" \
+                -o "$work/mmdb/$database" || rm -f "$work/mmdb/$database"
+            done
           fi
 
           publish="$work/mmdb"
