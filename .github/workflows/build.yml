@@ -311,7 +311,7 @@ jobs:
           release_id=""
           if [ "${#release_files[@]}" -gt 0 ]; then
             date_part="$(TZ=Asia/Shanghai date +%Y.%m.%d)"
-            expected_assets="$(printf '%s\\n' "${release_files[@]}" | xargs -n1 basename | sort | paste -sd, -)"
+            expected_assets="$(printf '%s\n' "${release_files[@]}" | xargs -n1 basename | sort | paste -sd, -)"
             drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == true) | "\(.id)|\(.tag_name)"')"
 
             while IFS='|' read -r candidate_id candidate; do
@@ -348,18 +348,18 @@ jobs:
             if [ -z "$tag" ]; then
               existing="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name' || true)"
               sequence=1
-              while printf '%s\\n' "$existing" | grep -qx "v$date_part.$sequence"; do
+              while printf '%s\n' "$existing" | grep -qx "v$date_part.$sequence"; do
                 sequence=$((sequence + 1))
               done
               tag="v$date_part.$sequence"
 
               built_at="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
-              notes="$(printf 'Build time: %s\\nTrigger: %s\\n' "$built_at" "$GITHUB_EVENT_NAME")"
+              notes="$(printf 'Build time: %s\nTrigger: %s\n' "$built_at" "$GITHUB_EVENT_NAME")"
               if [ "$cn_ok" = "true" ] && { [ "$cn_changed" = "true" ] || [ "$force" = "true" ]; }; then
-                notes="$(printf '%s\\ncn.mmdb SHA-256: %s' "$notes" "$new_cn")"
+                notes="$(printf '%s\ncn.mmdb SHA-256: %s' "$notes" "$new_cn")"
               fi
               if [ "$asn_ok" = "true" ] && { [ "$asn_changed" = "true" ] || [ "$force" = "true" ]; }; then
-                notes="$(printf '%s\\nasn.mmdb SHA-256: %s' "$notes" "$new_asn")"
+                notes="$(printf '%s\nasn.mmdb SHA-256: %s' "$notes" "$new_asn")"
               fi
 
               gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
