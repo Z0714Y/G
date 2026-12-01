@@ -259,6 +259,9 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
       hasCountryDB = true
     case "maxmindGeoLite2CountryCSV":
       if entry["action"] != "add" { return fail(errors.New("MaxMind CSV input action must be add")) }
+      if hasCSV {
+        return fail(errors.New("config.json: duplicate CN CSV input"))
+      }
       hasCSV = true
       csvArchive, _ = args["archive"].(string)
       csvURL, _ = args["url"].(string)
@@ -270,6 +273,9 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
       texts = append(texts, entry)
     case "private":
       if entry["action"] != "add" { return fail(errors.New("private input action must be add")) }
+      if hasPriv {
+        return fail(errors.New("config.json: duplicate PRIVATE input"))
+      }
       hasPriv = true
     default:
       return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
