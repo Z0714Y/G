@@ -593,8 +593,8 @@ func validateMMDB(path string) error {
   if err != nil { return err }
   defer reader.Close()
   if err := reader.Verify(); err != nil { return err }
-  if reader.Metadata.DatabaseType == "" || reader.Metadata.BuildEpoch <= 0 {
-    return errors.New("MMDB metadata is incomplete")
+  if reader.Metadata.DatabaseType != "GeoLite2-ASN" || reader.Metadata.BuildEpoch <= 0 {
+    return errors.New("ASN MMDB metadata is invalid")
   }
   count := 0
   for range reader.Networks() { count++ }
@@ -645,6 +645,9 @@ func extractCountryCSV(archivePath string) error {
     if _, ok := wanted[base]; !ok {
       continue
     }
+    if file.UncompressedSize64 > 256<<20 {
+      return fmt.Errorf("%s exceeds the 256 MiB limit", base)
+    }
     reader, err := file.Open()
     if err != nil {
       return err
@@ -654,7 +657,7 @@ func extractCountryCSV(archivePath string) error {
       reader.Close()
       return err
     }
-    _, copyErr := io.Copy(target, io.LimitReader(reader, 256<<20))
+    written, copyErr := io.Copy(target, io.LimitReader(reader, (256<<20)+1))
     closeErr := target.Close()
     reader.Close()
     if copyErr != nil {
@@ -662,6 +665,9 @@ func extractCountryCSV(archivePath string) error {
     }
     if closeErr != nil {
       return closeErr
+    }
+    if written > 256<<20 {
+      return fmt.Errorf("%s exceeds the 256 MiB limit", base)
     }
     wanted[base] = true
   }
@@ -1190,7 +1196,7 @@ func nextReleaseTag(releases []githubRelease) (string, error) {
 func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
   date := now.Format("2006.01.02")
   dailyMax := make(map[string]int)
-  cumulativeMax := 0
+  cumulativeMax, cumulativeDate := 0, ""
 
   for _, release := range releases {
     releaseDate, cumulative, daily, ok := parseReleaseTag(release.TagName)
@@ -1201,16 +1207,15 @@ func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
       dailyMax[releaseDate] = daily
     }
     if cumulative > cumulativeMax {
-      cumulativeMax = cumulative
+      cumulativeMax, cumulativeDate = cumulative, releaseDate
     }
   }
 
-  cumulativeTotal := 0
-  for _, daily := range dailyMax {
-    cumulativeTotal += daily
-  }
-  if cumulativeMax > cumulativeTotal {
-    cumulativeTotal = cumulativeMax
+  cumulativeTotal := cumulativeMax
+  for releaseDate, daily := range dailyMax {
+    if releaseDate > cumulativeDate {
+      cumulativeTotal += daily
+    }
   }
 
   return fmt.Sprintf("%s.%d.%d", date, cumulativeTotal+1, dailyMax[date]+1)
