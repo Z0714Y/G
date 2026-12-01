@@ -394,23 +394,23 @@ func TestNextReleaseTagCountsLegacyDailySequences(t *testing.T) {
 }
 
 func TestNextReleaseTagContinuesCumulativeAndDailySequences(t *testing.T) {
-  fetchReleases := []githubRelease{
+  releases := []githubRelease{
     {TagName:"v2026.12.01.9"},
     {TagName:"2026.12.01.1111.10"},
     {TagName:"2026.11.30.1110.8"},
   }
-  got := nextReleaseTagAt(fetchReleases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  got := nextReleaseTagAt(releases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
   if got != "2026.12.01.1112.11" {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.1112.11")
   }
 }
 
 func TestNextReleaseTagCountsLegacyReleasesAfterCumulativeTag(t *testing.T) {
-  fetchReleases := []githubRelease{
+  releases := []githubRelease{
     {TagName:"2026.12.01.1111.10"},
     {TagName:"v2026.12.02.3"},
   }
-  got := nextReleaseTagAt(fetchReleases, time.Date(2026, 12, 3, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  got := nextReleaseTagAt(releases, time.Date(2026, 12, 3, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
   if got != "2026.12.03.1115.1" {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.03.1115.1")
   }
@@ -418,12 +418,12 @@ func TestNextReleaseTagCountsLegacyReleasesAfterCumulativeTag(t *testing.T) {
 
 
 func TestNextReleaseTagDoesNotDoubleCountNewFormatTags(t *testing.T) {
-  fetchReleases := []githubRelease{
+  releases := []githubRelease{
     {TagName:"2026.12.01.1111.10"},
     {TagName:"2026.12.02.1112.1"},
     {TagName:"v2026.12.03.3"},
   }
-  got := nextReleaseTagAt(fetchReleases, time.Date(2026, 12, 4, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  got := nextReleaseTagAt(releases, time.Date(2026, 12, 4, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
   if got != "2026.12.04.1116.1" {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.04.1116.1")
   }
