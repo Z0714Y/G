@@ -437,7 +437,8 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
     CN: databaseResult{
       Success: true,
       SHA256: "cn-hash",
-      Stats: &cnBuildStats{FinalIPv4: 12, FinalIPv6: 34, FileSize: 1024},
+      Stats: &cnBuildStats{FinalIPv4: 12, FinalIPv6: 34},
+      Size: 1024,
     },
     ASN: databaseResult{Success: true, SHA256: "asn-hash"},
     Sources: []sourceResult{
