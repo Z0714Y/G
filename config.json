@@ -100,7 +100,7 @@
       "args": {
         "outputDir": "./output",
         "outputName": "cn.mmdb",
-        "sourceMMDBURI": "./output/GeoLite2-Country.mmdb",
+        "sourceMMDBURI": "./output/Country.mmdb",
         "wantedList": [
           "cn",
           "private"
