@@ -7,14 +7,17 @@ tool github.com/Loyalsoldier/geoip
 tool github.com/maxmind/mmdbverify
 
 require (
+	github.com/maxmind/mmdbwriter v1.2.0
+	github.com/oschwald/maxminddb-golang/v2 v2.9.1
+)
+
+require (
 	github.com/Loyalsoldier/geoip v0.0.0-20261201004536-d8218ba1f43d // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/maxmind/mmdbverify v1.2.0 // indirect
-	github.com/maxmind/mmdbwriter v1.2.0 // indirect
 	github.com/miekg/dns v1.1.72 // indirect
 	github.com/oschwald/geoip2-golang/v2 v2.5.0 // indirect
-	github.com/oschwald/maxminddb-golang/v2 v2.9.1 // indirect
 	github.com/sagernet/sing v0.9.7-0.20261127131305-db09250ecaed // indirect
 	github.com/sagernet/sing-box v1.14.6 // indirect
 	github.com/spf13/cobra v1.10.2 // indirect
