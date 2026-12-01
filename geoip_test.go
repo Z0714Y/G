@@ -24,7 +24,7 @@ func TestRepresentedCountryRecord(t *testing.T) {
     GeoNameID:12345,
     IsInEuropeanUnion:true,
   }
-  record := representedCountryRecord(represented)
+  record := repRec(represented)
   if record["iso_code"] != mmdbtype.String("TC") {
     t.Fatalf("iso_code = %v, want TC", record["iso_code"])
   }
@@ -58,16 +58,16 @@ func TestParsePrefix(t *testing.T) {
 }
 
 func TestAddTextRangesMergesDuplicates(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
+  bld := new(netipx.IPSetBuilder)
   data := []byte("10.0.0.0/8\n10.1.0.0/16\n10.0.0.0/8\n")
-  stats, err := addTextRanges(builder, data, "ipv4")
+  stats, err := txtIP(bld, data, "ipv4")
   if err != nil {
     t.Fatal(err)
   }
   if stats.Valid != 3 || stats.Unique != 1 || stats.Invalid != 0 || stats.Duplicates != 1 {
     t.Fatalf("stats = %+v, want valid=3 unique=1 invalid=0 duplicates=1", stats)
   }
-  set, err := builder.IPSet()
+  set, err := bld.IPSet()
   if err != nil {
     t.Fatal(err)
   }
@@ -78,15 +78,15 @@ func TestAddTextRangesMergesDuplicates(t *testing.T) {
 }
 
 func TestAddTextRangesReportsRejectedSource(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
-  stats, err := addTextRanges(builder, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
+  bld := new(netipx.IPSetBuilder)
+  stats, err := txtIP(bld, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
   if err == nil {
     t.Fatal("expected source to be rejected")
   }
   if stats.Valid != 1 || stats.Unique != 1 || stats.Invalid != 4 {
     t.Fatalf("stats = %+v, want valid=1 unique=1 invalid=4", stats)
   }
-  set, err := builder.IPSet()
+  set, err := bld.IPSet()
   if err != nil { t.Fatal(err) }
   if len(set.Prefixes()) != 0 {
     t.Fatalf("rejected source was added: %v", set.Prefixes())
@@ -94,15 +94,15 @@ func TestAddTextRangesReportsRejectedSource(t *testing.T) {
 }
 
 func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
-  first, err := addTextRanges(builder, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
+  bld := new(netipx.IPSetBuilder)
+  first, err := txtIP(bld, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
   if err != nil { t.Fatal(err) }
-  second, err := addTextRanges(builder, []byte("10.128.0.0/9\n10.128.0.0/9\n"), "ipv4")
+  second, err := txtIP(bld, []byte("10.128.0.0/9\n10.128.0.0/9\n"), "ipv4")
   if err != nil { t.Fatal(err) }
   if first.Valid != 3 || first.Unique != 1 || second.Valid != 2 || second.Unique != 1 {
     t.Fatalf("source stats = %+v / %+v", first, second)
   }
-  set, err := builder.IPSet()
+  set, err := bld.IPSet()
   if err != nil { t.Fatal(err) }
   prefixes := set.Prefixes()
   if len(prefixes) != 1 || prefixes[0].String() != "10.0.0.0/8" {
@@ -111,28 +111,28 @@ func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
 }
 
 func TestCompareSourcePrefixes(t *testing.T) {
-  previous := []netip.Prefix{
+  prev := []netip.Prefix{
     netip.MustParsePrefix("10.0.0.0/8"),
     netip.MustParsePrefix("2001:db8::/32"),
   }
-  current := []netip.Prefix{
+  curr := []netip.Prefix{
     netip.MustParsePrefix("10.0.0.0/8"),
     netip.MustParsePrefix("10.1.0.0/16"),
     netip.MustParsePrefix("11.0.0.0/8"),
     netip.MustParsePrefix("2001:db8:1::/48"),
   }
-  exact, overlap := compareSourcePrefixes(current, previous)
+  exact, overlap := cmpIP(curr, prev)
   if exact != 1 || overlap != 2 {
     t.Fatalf("compareSourcePrefixes() = %d/%d, want 1/2", exact, overlap)
   }
 }
 
 func TestCollectCNStatsAndPrivateSubtraction(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
+  bld := new(netipx.IPSetBuilder)
   for _, value := range []string{"1.0.0.0/8", "10.0.0.0/7", "10.0.0.0/8", "240e::/16", "fc00::/7"} {
-    builder.AddPrefix(netip.MustParsePrefix(value))
+    bld.AddPrefix(netip.MustParsePrefix(value))
   }
-  stats, err := collectCNStats(builder, new(cnBuildStats))
+  stats, err := cnStat(bld, new(cnBuildStats))
   if err != nil { t.Fatal(err) }
   if stats.MergedIPv4 != 2 || stats.MergedIPv6 != 2 {
     t.Fatalf("merged prefixes = %d/%d, want 2/2", stats.MergedIPv4, stats.MergedIPv6)
@@ -143,7 +143,7 @@ func TestCollectCNStatsAndPrivateSubtraction(t *testing.T) {
   if stats.FinalIPv4 != 2 || stats.FinalIPv6 != 1 {
     t.Fatalf("final prefixes = %d/%d, want 2/1", stats.FinalIPv4, stats.FinalIPv6)
   }
-  set, err := builder.IPSet()
+  set, err := bld.IPSet()
   if err != nil { t.Fatal(err) }
   for _, value := range []string{"1.1.1.1", "11.1.1.1", "240e::1"} {
     if !set.Contains(netip.MustParseAddr(value)) {
@@ -172,15 +172,15 @@ func TestAddMaxMindCN(t *testing.T) {
       t.Fatal(err)
     }
   }
-  builder := new(netipx.IPSetBuilder)
-  count4, count6, unique4, unique6, err := addMaxMindCN(paths, builder)
+  bld := new(netipx.IPSetBuilder)
+  count4, count6, unique4, unique6, err := mmCN(paths, bld)
   if err != nil {
     t.Fatal(err)
   }
   if count4 != 1 || count6 != 1 || unique4 != 1 || unique6 != 1 {
     t.Fatalf("counts = %d/%d, unique = %d/%d, want 1/1 and 1/1", count4, count6, unique4, unique6)
   }
-  set, err := builder.IPSet()
+  set, err := bld.IPSet()
   if err != nil {
     t.Fatal(err)
   }
@@ -229,7 +229,7 @@ func TestValidateCountryMMDBRejectsUnexpectedCountryCode(t *testing.T) {
     "country":mmdbtype.Map{"iso_code":mmdbtype.String("US")},
   }
   writeTestMMDB(t, path, "GeoLite2-Country", record)
-  if err := validateCountryMMDB(path); err == nil {
+  if err := valCN(path); err == nil {
     t.Fatal("expected unexpected country code to be rejected")
   }
 }
@@ -241,7 +241,7 @@ func TestValidateMMDBAcceptsValidASNDatabase(t *testing.T) {
     "autonomous_system_organization":mmdbtype.String("Example ASN"),
   }
   writeTestMMDB(t, path, "GeoLite2-ASN", record)
-  if err := validateMMDB(path); err != nil {
+  if err := valDB(path); err != nil {
     t.Fatalf("valid ASN database rejected: %v", err)
   }
 }
@@ -252,7 +252,7 @@ func TestValidateMMDBRejectsASNRecordWithoutNumber(t *testing.T) {
     "autonomous_system_organization":mmdbtype.String("Example ASN"),
   }
   writeTestMMDB(t, path, "GeoLite2-ASN", record)
-  if err := validateMMDB(path); err == nil {
+  if err := valDB(path); err == nil {
     t.Fatal("expected ASN database without an ASN number to be rejected")
   }
 }
@@ -286,7 +286,7 @@ func TestValidateMMDBRejectsWrongDatabaseType(t *testing.T) {
   if err := file.Close(); err != nil {
     t.Fatal(err)
   }
-  if err := validateMMDB(path); err == nil {
+  if err := valDB(path); err == nil {
     t.Fatal("expected non-ASN database to be rejected")
   }
 }
@@ -294,7 +294,7 @@ func TestValidateMMDBRejectsWrongDatabaseType(t *testing.T) {
 func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
   dir := t.TempDir()
   sourcePath := filepath.Join(dir, "Country.mmdb")
-  outputPath := filepath.Join(dir, "cn.mmdb")
+  out := filepath.Join(dir, "cn.mmdb")
   source, err := mmdbwriter.New(mmdbwriter.Options{
     DatabaseType:"GeoLite2-Country",
     Description:map[string]string{"en":"test"},
@@ -334,18 +334,18 @@ func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
     t.Fatal(err)
   }
 
-  builder := new(netipx.IPSetBuilder)
-  builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/8"))
-  builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
-  builder.AddPrefix(netip.MustParsePrefix("10.1.0.0/16"))
-  if err := buildCountryMMDB(sourcePath, outputPath, builder); err != nil {
+  bld := new(netipx.IPSetBuilder)
+  bld.AddPrefix(netip.MustParsePrefix("1.0.0.0/8"))
+  bld.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
+  bld.AddPrefix(netip.MustParsePrefix("10.1.0.0/16"))
+  if err := mkCN(sourcePath, out, bld); err != nil {
     t.Fatal(err)
   }
-  if err := validateCountryMMDB(outputPath); err != nil {
+  if err := valCN(out); err != nil {
     t.Fatal(err)
   }
 
-  reader, err := maxminddb.Open(outputPath)
+  reader, err := maxminddb.Open(out)
   if err != nil {
     t.Fatal(err)
   }
@@ -381,36 +381,36 @@ func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
 
 
 func TestNextReleaseTagCountsLegacyDailySequences(t *testing.T) {
-  releases := []githubRelease{
+  rels := []githubRelease{
     {TagName:"v2026.11.30.4"},
     {TagName:"v2026.12.01.1"},
     {TagName:"v2026.12.01.5"},
     {TagName:"v2026.12.01.9"},
   }
-  got := nextReleaseTagAt(releases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  got := tagAt(rels, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
   if got != "2026.12.01.14.10" {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.14.10")
   }
 }
 
 func TestNextReleaseTagContinuesCumulativeAndDailySequences(t *testing.T) {
-  releases := []githubRelease{
+  rels := []githubRelease{
     {TagName:"v2026.12.01.9"},
     {TagName:"2026.12.01.1111.10"},
     {TagName:"2026.11.30.1110.8"},
   }
-  got := nextReleaseTagAt(releases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  got := tagAt(rels, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
   if got != "2026.12.01.1112.11" {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.1112.11")
   }
 }
 
 func TestNextReleaseTagCountsLegacyReleasesAfterCumulativeTag(t *testing.T) {
-  releases := []githubRelease{
+  rels := []githubRelease{
     {TagName:"2026.12.01.1111.10"},
     {TagName:"v2026.12.02.3"},
   }
-  got := nextReleaseTagAt(releases, time.Date(2026, 12, 3, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  got := tagAt(rels, time.Date(2026, 12, 3, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
   if got != "2026.12.03.1115.1" {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.03.1115.1")
   }
@@ -418,12 +418,12 @@ func TestNextReleaseTagCountsLegacyReleasesAfterCumulativeTag(t *testing.T) {
 
 
 func TestNextReleaseTagDoesNotDoubleCountNewFormatTags(t *testing.T) {
-  releases := []githubRelease{
+  rels := []githubRelease{
     {TagName:"2026.12.01.1111.10"},
     {TagName:"2026.12.02.1112.1"},
     {TagName:"v2026.12.03.3"},
   }
-  got := nextReleaseTagAt(releases, time.Date(2026, 12, 4, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  got := tagAt(rels, time.Date(2026, 12, 4, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
   if got != "2026.12.04.1116.1" {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.04.1116.1")
   }
@@ -444,7 +444,7 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
       {Name: "Source A", Family: "ipv4", Status: "success", Count: 10, Unique: 8},
     },
   }
-  report := renderBuildReport(result, "Z0714Y/GeoDB", "2026.12.01.1111.1", []string{"cn.mmdb", "asn.mmdb"}, now)
+  report := mkReport(result, "Z0714Y/GeoDB", "2026.12.01.1111.1", []string{"cn.mmdb", "asn.mmdb"}, now)
   for _, want := range []string{
     "# GeoDB 构建报告",
     "2026-12-01 18:00:00（北京时间）",
@@ -471,7 +471,7 @@ func TestRenderBuildReportShowsPartialFailure(t *testing.T) {
     CN: databaseResult{Success: true, SHA256: "cn-hash"},
     ASN: databaseResult{Error: "invalid ASN record"},
   }
-  report := renderBuildReport(result, "Z0714Y/GeoDB", "", []string{"cn.mmdb"}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+  report := mkReport(result, "Z0714Y/GeoDB", "", []string{"cn.mmdb"}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
   for _, want := range []string{"部分成功", "cn.mmdb", "失败", "invalid ASN record", "Release 版本：无"} {
     if !strings.Contains(report, want) {
       t.Errorf("report does not contain %q", want)
@@ -494,7 +494,7 @@ func TestParseReleaseTag(t *testing.T) {
     {tag:"2026.12.01.1111.0", ok:false},
   }
   for _, test := range tests {
-    date, cumulative, daily, ok := parseReleaseTag(test.tag)
+    date, cumulative, daily, ok := tagParse(test.tag)
     if date != test.date || cumulative != test.cumulative || daily != test.daily || ok != test.ok {
       t.Errorf("parseReleaseTag(%q) = %q, %d, %d, %t", test.tag, date, cumulative, daily, ok)
     }
