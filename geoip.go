@@ -73,7 +73,6 @@ type cnBuildStats struct {
   PrivateIPv6          int   `json:"private_ipv6"`
   FinalIPv4            int   `json:"final_ipv4"`
   FinalIPv6            int   `json:"final_ipv6"`
-  FileSize             int64 `json:"file_size_bytes"`
 }
 
 type databaseResult struct {
@@ -82,6 +81,7 @@ type databaseResult struct {
   SHA256  string        `json:"sha256,omitempty"`
   Error   string        `json:"error,omitempty"`
   Stats   *cnBuildStats `json:"stats,omitempty"`
+  Size    int64         `json:"size_bytes,omitempty"`
 }
 
 type buildResult struct {
@@ -331,10 +331,9 @@ func buildCN(sources *[]sourceResult) databaseResult {
   if err := validateCountryMMDBWithPrivate(outputPath, hasPrivate); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   info, err := os.Stat(outputPath)
   if err != nil { return fail(err) }
-  stats.FileSize = info.Size()
   hash, err := hashFile(outputPath)
   if err != nil { return fail(err) }
-  return databaseResult{Success:true, Path:outputPath, SHA256:hash, Stats:stats}
+  return databaseResult{Success:true, Path:outputPath, SHA256:hash, Stats:stats, Size:info.Size()}
 }
 
 type countryOutput struct { OutputDir, OutputName string }
@@ -739,11 +738,15 @@ func buildASN() databaseResult {
   if err := validateMMDB(target); err != nil {
     return databaseResult{Error: fmt.Sprintf("asn.mmdb validation: %v", err)}
   }
+  info, err := os.Stat(target)
+  if err != nil {
+    return databaseResult{Error: err.Error()}
+  }
   hash, err := hashFile(target)
   if err != nil {
     return databaseResult{Error: err.Error()}
   }
-  return databaseResult{Success: true, Path: target, SHA256: hash}
+  return databaseResult{Success: true, Path: target, SHA256: hash, Size: info.Size()}
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
@@ -1024,7 +1027,6 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
     fmt.Fprintf(&report, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(&report, "| 特殊网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(&report, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-    fmt.Fprintf(&report, "\n最终 cn.mmdb 大小：%d 字节（约 %.1f KiB）\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
 
   fmt.Fprintln(&report, "\n## 数据来源明细")
@@ -1063,6 +1065,9 @@ func writeDatabaseReport(report *strings.Builder, name string, result databaseRe
     status = "成功"
   }
   fmt.Fprintf(report, "- **%s**：%s", name, status)
+  if result.Size > 0 {
+    fmt.Fprintf(report, " — 大小：%d 字节（%.1f KiB）", result.Size, float64(result.Size)/1024)
+  }
   if result.SHA256 != "" {
     fmt.Fprintf(report, " — SHA-256：`%s`", result.SHA256)
   }
@@ -1078,6 +1083,9 @@ func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
     status = "Success"
   }
   fmt.Fprintf(file, "- **%s**: %s", name, status)
+  if result.Size > 0 {
+    fmt.Fprintf(file, " — Size: %d bytes (%.1f KiB)", result.Size, float64(result.Size)/1024)
+  }
   if result.SHA256 != "" {
     fmt.Fprintf(file, " — SHA-256: `%s`", result.SHA256)
   }
