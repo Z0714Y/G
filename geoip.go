@@ -228,7 +228,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
 
   outputPath := filepath.Join(output.OutputDir, output.OutputName)
   if err := buildCountryMMDB(countryMMDB, outputPath, builder); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
-  if err := validateMMDB(outputPath); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
+  if err := validateCountryMMDB(outputPath); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   hash, err := hashFile(outputPath)
   if err != nil { return fail(err) }
   return databaseResult{Success:true, Path:outputPath, SHA256:hash}
@@ -360,6 +360,8 @@ func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuil
   cnBuilder.RemoveSet(privateSet)
   cnSet, err := cnBuilder.IPSet()
   if err != nil { return err }
+  cnPrefixes := cnSet.Prefixes()
+  if len(cnPrefixes) == 0 { return errors.New("no CN prefixes remain after private exclusions") }
 
   writer, err := mmdbwriter.New(mmdbwriter.Options{
     DatabaseType:"GeoLite2-Country",
@@ -370,7 +372,7 @@ func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuil
     IncludeReservedNetworks:true,
   })
   if err != nil { return err }
-  for _, prefix := range cnSet.Prefixes() {
+  for _, prefix := range cnPrefixes {
     if err := writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil { return err }
   }
   privateRecord := mmdbtype.Map{"country":mmdbtype.Map{"iso_code":mmdbtype.String("PRIVATE")}}
@@ -443,12 +445,39 @@ var privateCIDRs = []string{
   "2620:4f:8000::/48","3fff::/20","5f00::/16","fc00::/7","fe80::/10","ff00::/8",
 }
 
+func validateCountryMMDB(path string) error {
+  reader, err := maxminddb.Open(path)
+  if err != nil { return err }
+  defer reader.Close()
+  if err := reader.Verify(); err != nil { return err }
+  if reader.Metadata.DatabaseType != "GeoLite2-Country" || reader.Metadata.BuildEpoch <= 0 {
+    return errors.New("CN MMDB metadata is invalid")
+  }
+  hasCN, hasPrivate := false, false
+  for network := range reader.Networks() {
+    var record geoip2.Country
+    if err := network.Decode(&record); err != nil { return err }
+    switch strings.ToUpper(record.Country.ISOCode) {
+    case "CN":
+      hasCN = true
+    case "PRIVATE":
+      hasPrivate = true
+    }
+  }
+  if !hasCN || !hasPrivate {
+    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, PRIVATE=%t", hasCN, hasPrivate)
+  }
+  return nil
+}
+
 func validateMMDB(path string) error {
   reader, err := maxminddb.Open(path)
   if err != nil { return err }
   defer reader.Close()
   if err := reader.Verify(); err != nil { return err }
-  if reader.Metadata.DatabaseType == "" || reader.Metadata.BuildEpoch <= 0 { return errors.New("MMDB metadata is incomplete") }
+  if reader.Metadata.DatabaseType == "" || reader.Metadata.BuildEpoch <= 0 {
+    return errors.New("MMDB metadata is incomplete")
+  }
   count := 0
   for range reader.Networks() { count++ }
   if count == 0 { return errors.New("MMDB contains no networks") }
