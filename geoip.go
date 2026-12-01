@@ -64,10 +64,18 @@ func run() error {
   if err := os.MkdirAll("output", 0755); err != nil {
     return err
   }
-  if os.Getenv("GITHUB_ACTIONS") == "true" {
+  if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GEODB_SKIP_TOOLCHAIN") != "true" {
     if err := updateToolchain(); err != nil {
       return err
     }
+    if err := runCommand("go", "build", "-o", "output/geodb-runner", "."); err != nil {
+      return err
+    }
+    command := exec.Command("./output/geodb-runner")
+    command.Env = append(os.Environ(), "GEODB_SKIP_TOOLCHAIN=true")
+    command.Stdout = os.Stdout
+    command.Stderr = os.Stderr
+    return command.Run()
   }
 
   trigger := os.Getenv("GITHUB_EVENT_NAME")
