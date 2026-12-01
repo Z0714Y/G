@@ -337,6 +337,9 @@ func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
     t.Fatal(err)
   }
 
+  if err := validateCountryMMDB(sourcePath); err != nil {
+    t.Fatal(err)
+  }
   bld := new(netipx.IPSetBuilder)
   bld.AddPrefix(netip.MustParsePrefix("1.0.0.0/8"))
   bld.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
