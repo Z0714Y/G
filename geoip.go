@@ -272,9 +272,11 @@ func cnBuild(sources *[]sourceResult) databaseResult {
     return fail(errors.New("config.json: CN Country MMDB input is required"))
   }
   if cnURL != "" {
-    if err := downloadPrivateFile(cnURL, cnDB, nil); err != nil {
+    if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
       return fail(fmt.Errorf("Country.mmdb download: %w", err))
     }
+  } else if err := validateCountryMMDB(cnDB); err != nil {
+    return fail(fmt.Errorf("Country.mmdb: %w", err))
   }
   if !hasCSV && len(texts) == 0 {
     return fail(errors.New("config.json has no enabled CN data sources"))
@@ -631,7 +633,6 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
   defer source.Close()
-  if err := source.Verify(); err != nil { return err }
   if source.Metadata.DatabaseType != "GeoLite2-Country" {
     return fmt.Errorf("unexpected source database type %q", source.Metadata.DatabaseType)
   }
@@ -928,6 +929,22 @@ func extractCSVArchive(archivePath string) error {
     if err != nil || info.Size() < 100 {
       return fmt.Errorf("%s is missing or too small", name)
     }
+  }
+  return nil
+}
+
+// validateCountryMMDB 验证 Country 数据库完整性及元数据。
+func validateCountryMMDB(path string) error {
+  reader, err := maxminddb.Open(path)
+  if err != nil {
+    return err
+  }
+  defer reader.Close()
+  if err := reader.Verify(); err != nil {
+    return err
+  }
+  if reader.Metadata.DatabaseType != "GeoLite2-Country" || reader.Metadata.BuildEpoch <= 0 {
+    return errors.New("Country MMDB metadata is invalid")
   }
   return nil
 }
