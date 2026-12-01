@@ -50,10 +50,12 @@ jobs:
           check-latest: true
           cache: true
 
-      - name: Tidy and test Go modules
+      - name: Tidy, test, and vet Go modules
         run: |
           go mod tidy
           go test ./...
+          go test -race ./...
+          go vet ./...
 
       - name: Build, validate, and publish databases
         env:
