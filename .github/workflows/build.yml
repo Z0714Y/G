@@ -348,9 +348,16 @@ jobs:
             if [ -z "$tag" ]; then
               existing="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name' || true)"
               sequence=1
-              while printf '%s\n' "$existing" | grep -qx "v$date_part.$sequence"; do
-                sequence=$((sequence + 1))
-              done
+              while IFS= read -r existing_tag; do
+                case "$existing_tag" in
+                  "v$date_part".*)
+                    suffix="${existing_tag#v$date_part.}"
+                    if [[ "$suffix" =~ ^[0-9]+$ ]] && [ "$suffix" -ge "$sequence" ]; then
+                      sequence=$((suffix + 1))
+                    fi
+                    ;;
+                esac
+              done <<< "$existing"
               tag="v$date_part.$sequence"
 
               built_at="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
