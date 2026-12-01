@@ -260,7 +260,7 @@ func TestNextReleaseTagCountsLegacyDailySequences(t *testing.T) {
 func TestNextReleaseTagContinuesCumulativeAndDailySequences(t *testing.T) {
   releases := []githubRelease{
     {TagName:"v2026.12.01.9"},
-    {TagName:"2026.12.01.1111.3"},
+    {TagName:"2026.12.01.1111.10"},
     {TagName:"2026.11.30.1110.8"},
   }
   got := nextReleaseTagAt(releases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
