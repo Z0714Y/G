@@ -1035,6 +1035,12 @@ func hashBytes(data []byte) string {
 }
 
 func updateToolchain() error {
+  if version := os.Getenv("GO_VERSION"); version != "" {
+    if err := runCommand("go", "mod", "edit", "-go="+version); err != nil {
+      return err
+    }
+  }
+
   updates := []struct {
     module string
     args []string
@@ -1181,6 +1187,7 @@ func writeToolchainSummary(report string) error {
   fmt.Fprintf(file, "- Go: %s\n", strings.TrimSpace(runtimeVersion()))
   fmt.Fprintf(file, "- geoip: %s\n", moduleVersion("github.com/Loyalsoldier/geoip"))
   fmt.Fprintf(file, "- mmdbverify: %s\n", moduleVersion("github.com/maxmind/mmdbverify"))
+  fmt.Fprintf(file, "- mmdbwriter: %s\n", moduleVersion("github.com/maxmind/mmdbwriter"))
   fmt.Fprintln(file, report)
   return nil
 }
