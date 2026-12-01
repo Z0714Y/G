@@ -468,6 +468,9 @@ func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuil
   if err != nil { return err }
   defer source.Close()
   if err := source.Verify(); err != nil { return err }
+  if source.Metadata.DatabaseType != "GeoLite2-Country" {
+    return fmt.Errorf("unexpected source database type %q", source.Metadata.DatabaseType)
+  }
   epoch := int64(source.Metadata.BuildEpoch)
   if epoch <= 0 { return errors.New("Country.mmdb has invalid build epoch") }
   record, err := findCNRecord(source)
@@ -1206,7 +1209,7 @@ func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
     if daily > dailyMax[releaseDate] {
       dailyMax[releaseDate] = daily
     }
-    if cumulative > cumulativeMax {
+    if cumulative > cumulativeMax || cumulative == cumulativeMax && releaseDate > cumulativeDate {
       cumulativeMax, cumulativeDate = cumulative, releaseDate
     }
   }
