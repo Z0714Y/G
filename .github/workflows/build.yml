@@ -186,6 +186,8 @@ jobs:
           fi
 
           publish="$work/mmdb"
+          echo "Main Git object format: $(git rev-parse --show-object-format)"
+          echo "MMDB Git object format: $(git -C "$publish" rev-parse --show-object-format)"
           old_cn=""
           old_asn=""
           if [ -f "$publish/cn.mmdb" ]; then
