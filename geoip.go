@@ -2,6 +2,7 @@ package main
 
 import (
   "archive/zip"
+  "encoding/csv"
   "encoding/base64"
   "bytes"
   "crypto/sha256"
@@ -22,7 +23,10 @@ import (
   "time"
 
   "github.com/maxmind/mmdbwriter"
+  "github.com/maxmind/mmdbwriter/mmdbtype"
+  "github.com/oschwald/geoip2-golang/v2"
   "github.com/oschwald/maxminddb-golang/v2"
+  "go4.org/netipx"
 )
 
 // --- 构建结果与报告数据结构 ---
@@ -124,222 +128,317 @@ func run() error {
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
 func buildCN(sources *[]sourceResult) databaseResult {
-  fail := func(err error) databaseResult {
-    return databaseResult{Error: err.Error()}
-  }
-
+  fail := func(err error) databaseResult { return databaseResult{Error: err.Error()} }
   privateDir := filepath.Join("private", "Maxmind")
   countryMMDB := filepath.Join(privateDir, "Country.mmdb")
-  countryCSV := filepath.Join(privateDir, "GeoLite2-Country-CSV.zip")
+  if err := verifyFile(countryMMDB); err != nil { return fail(err) }
+  if err := extractCountryCSV(filepath.Join(privateDir, "GeoLite2-Country-CSV.zip")); err != nil { return fail(err) }
 
-  if err := verifyFile(countryMMDB); err != nil {
-    return fail(fmt.Errorf("Country.mmdb: %w", err))
-  }
-  if err := extractCountryCSV(countryCSV); err != nil {
-    return fail(fmt.Errorf("Country CSV: %w", err))
-  }
-  if err := copyFile(countryMMDB, filepath.Join("output", "Country.mmdb")); err != nil {
-    return fail(err)
-  }
-  if err := runTool("mmdbverify", "-file", filepath.Join("output", "Country.mmdb")); err != nil {
-    return fail(fmt.Errorf("Country.mmdb validation: %w", err))
-  }
-
-  configData, err := os.ReadFile("config.json")
-  if err != nil {
-    return fail(err)
-  }
+  data, err := os.ReadFile("config.json")
+  if err != nil { return fail(err) }
   var config map[string]any
-  if err := json.Unmarshal(configData, &config); err != nil {
-    return fail(err)
-  }
-  mergeMaxMindCN, ok := config["mergeMaxMindCN"].(bool)
-  if !ok {
-    return fail(errors.New("config.json: mergeMaxMindCN must be a boolean"))
-  }
-
+  if err := json.Unmarshal(data, &config); err != nil { return fail(err) }
+  merge, ok := config["mergeMaxMindCN"].(bool)
+  if !ok { return fail(errors.New("config.json: mergeMaxMindCN must be a boolean")) }
   inputs, ok := config["input"].([]any)
-  if !ok {
-    return fail(errors.New("config.json: input must be an array"))
+  if !ok { return fail(errors.New("config.json: input must be an array")) }
+  output, err := countryOutputConfig(config)
+  if err != nil { return fail(err) }
+
+  paths := [3]string{
+    "geolite2/GeoLite2-Country-Locations-en.csv",
+    "geolite2/GeoLite2-Country-Blocks-IPv4.csv",
+    "geolite2/GeoLite2-Country-Blocks-IPv6.csv",
+  }
+  texts := make([]map[string]any, 0, len(inputs))
+  hasCSV, hasPrivate := false, false
+  for i, raw := range inputs {
+    entry, ok := raw.(map[string]any)
+    if !ok { return fail(fmt.Errorf("config input %d is invalid", i)) }
+    args, _ := entry["args"].(map[string]any)
+    switch entry["type"] {
+    case "maxmindGeoLite2CountryCSV":
+      hasCSV = true
+      for n, key := range []string{"country", "ipv4", "ipv6"} {
+        if value, ok := args[key].(string); ok && value != "" { paths[n] = value }
+      }
+    case "text":
+      texts = append(texts, entry)
+    case "private":
+      hasPrivate = true
+    }
+  }
+  if !hasCSV || !hasPrivate { return fail(errors.New("config.json requires MaxMind CSV and private inputs")) }
+
+  builder := new(netipx.IPSetBuilder)
+  if merge {
+    count, err := addMaxMindCN(paths, builder)
+    if err != nil { return fail(fmt.Errorf("MaxMind CN CSV: %w", err)) }
+    *sources = append(*sources, sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4/ipv6", Status:"success", Count:count})
   }
 
-  validV4, validV6 := 0, 0
-  sourceDir := filepath.Join("output", "sources")
-  if err := os.MkdirAll(sourceDir, 0755); err != nil {
-    return fail(err)
-  }
-
-  type fetchedSource struct {
-    body []byte
-    count int
-    err error
-  }
-  fetched := make([]fetchedSource, len(inputs))
-  reports := make([]sourceResult, len(inputs))
-  reportSet := make([]bool, len(inputs))
+  type fetchedSource struct { body []byte; err error }
+  fetched := make([]fetchedSource, len(texts))
   sem := make(chan struct{}, maxSourceWorkers)
-  var sourceWG sync.WaitGroup
-
-  for index, item := range inputs {
-    entry, ok := item.(map[string]any)
-    if !ok {
-      return fail(fmt.Errorf("config input %d is invalid", index))
-    }
-    if entry["type"] != "text" {
-      continue
-    }
-
-    args, ok := entry["args"].(map[string]any)
-    if !ok {
-      reports[index] = sourceResult{Name: fmt.Sprintf("source-%d", index+1), Status: "failed", Error: "missing args"}
-      reportSet[index] = true
-      continue
-    }
-
+  var wg sync.WaitGroup
+  for i, entry := range texts {
+    args, _ := entry["args"].(map[string]any)
     uri, _ := args["uri"].(string)
-    name, _ := args["mark"].(string)
-    family, _ := args["onlyIPType"].(string)
-    if name == "" {
-      name = uri
-    }
-
-    sourceWG.Add(1)
-    go func(index int, uri, family string) {
-      defer sourceWG.Done()
+    wg.Add(1)
+    go func(i int, uri string) {
+      defer wg.Done()
       sem <- struct{}{}
-      defer func() { <-sem }()
-      body, err := fetchText(uri)
-      if err != nil {
-        fetched[index].err = err
-        return
-      }
-      count, err := validateRanges(body, family)
-      fetched[index] = fetchedSource{body: body, count: count, err: err}
-    }(index, uri, family)
+      defer func(){ <-sem }()
+      fetched[i].body, fetched[i].err = fetchText(uri)
+    }(i, uri)
   }
-  sourceWG.Wait()
+  wg.Wait()
 
-  filtered := make([]any, 0, len(inputs))
-  for index, item := range inputs {
-    entry := item.(map[string]any)
-    if entry["type"] != "text" {
-      if mergeMaxMindCN && entry["type"] == "cutter" {
-        continue
-      }
-      filtered = append(filtered, item)
+  valid4, valid6 := 0, 0
+  sourceDir := filepath.Join("output", "sources")
+  if err := os.MkdirAll(sourceDir, 0755); err != nil { return fail(err) }
+  for i, entry := range texts {
+    args, _ := entry["args"].(map[string]any)
+    name, family := fmt.Sprintf("source-%d", i+1), ""
+    if value, ok := args["mark"].(string); ok && value != "" { name = value }
+    family, _ = args["onlyIPType"].(string)
+    if fetched[i].err == nil {
+      _, fetched[i].err = validateRanges(fetched[i].body, family)
+    }
+    if fetched[i].err == nil {
+      _, fetched[i].err = addTextRanges(builder, fetched[i].body, family)
+    }
+    if fetched[i].err != nil {
+      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[i].err.Error()})
       continue
     }
-
-    args, ok := entry["args"].(map[string]any)
-    if !ok {
-      if reportSet[index] {
-        *sources = append(*sources, reports[index])
-      }
+    if err := os.WriteFile(filepath.Join(sourceDir, fmt.Sprintf("%02d.txt", i+1)), fetched[i].body, 0644); err != nil {
+      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:err.Error()})
       continue
     }
+    count, _ := validateRanges(fetched[i].body, family)
+    *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:count})
+    if family == "ipv4" { valid4++ } else if family == "ipv6" { valid6++ }
+  }
+  if valid4 == 0 || valid6 == 0 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%d, IPv6=%d", valid4, valid6)) }
 
-    name, _ := args["mark"].(string)
-    uri, _ := args["uri"].(string)
-    family, _ := args["onlyIPType"].(string)
-    if name == "" {
-      name = uri
-    }
-
-    result := fetched[index]
-    if result.err != nil {
-      *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "skipped", Error: result.err.Error()})
-      continue
-    }
-
-    localPath := filepath.Join(sourceDir, fmt.Sprintf("%02d.txt", index+1))
-    if err := os.WriteFile(localPath, result.body, 0644); err != nil {
-      *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "skipped", Error: err.Error()})
-      continue
-    }
-    args["uri"] = "./" + filepath.ToSlash(localPath)
-    filtered = append(filtered, entry)
-    *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "success", Count: result.count})
-    if family == "ipv4" {
-      validV4++
-    } else if family == "ipv6" {
-      validV6++
-    }
-  }
-
-  if validV4 == 0 || validV6 == 0 {
-    return fail(fmt.Errorf("insufficient CN sources: IPv4 sources=%d, IPv6 sources=%d", validV4, validV6))
-  }
-
-  config["input"] = filtered
-  outputConfig, ok := config["output"].([]any)
-  if !ok || len(outputConfig) == 0 {
-    return fail(errors.New("config.json: output must contain a conversion"))
-  }
-  tempConfig := filepath.Join("output", "config.json")
-  tempData, err := json.MarshalIndent(config, "", "  ")
-  if err != nil {
-    return fail(err)
-  }
-  if err := os.WriteFile(tempConfig, tempData, 0644); err != nil {
-    return fail(err)
-  }
-
-  if err := runTool("geoip", "convert", "-c", "./"+filepath.ToSlash(tempConfig)); err != nil {
-    return fail(fmt.Errorf("CN conversion: %w", err))
-  }
-
-  outputPath := filepath.Join("output", "cn.mmdb")
-  if err := normalizeMMDB(outputPath, countryMMDB); err != nil {
-    return fail(fmt.Errorf("CN metadata normalization: %w", err))
-  }
-  if err := runTool("mmdbverify", "-file", outputPath); err != nil {
-    return fail(fmt.Errorf("cn.mmdb validation: %w", err))
-  }
+  outputPath := filepath.Join(output.OutputDir, output.OutputName)
+  if err := buildCountryMMDB(countryMMDB, outputPath, builder); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
+  if err := validateMMDB(outputPath); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   hash, err := hashFile(outputPath)
-  if err != nil {
-    return fail(err)
-  }
-  return databaseResult{Success: true, Path: outputPath, SHA256: hash}
+  if err != nil { return fail(err) }
+  return databaseResult{Success:true, Path:outputPath, SHA256:hash}
 }
 
+type countryOutput struct { OutputDir, OutputName string }
 
-// --- CN 数据库元数据规范化 ---
-func normalizeMMDB(path, sourcePath string) error {
+func countryOutputConfig(config map[string]any) (countryOutput, error) {
+  outputs, ok := config["output"].([]any)
+  if !ok || len(outputs) != 1 { return countryOutput{}, errors.New("config.json: exactly one output is required") }
+  entry, ok := outputs[0].(map[string]any)
+  if !ok || entry["type"] != "maxmindMMDB" || entry["action"] != "output" { return countryOutput{}, errors.New("config.json: output must be maxmindMMDB") }
+  args, ok := entry["args"].(map[string]any)
+  if !ok { return countryOutput{}, errors.New("config.json: output args are required") }
+  dir, _ := args["outputDir"].(string)
+  name, _ := args["outputName"].(string)
+  if dir == "" { dir = "./output" }
+  if name == "" { name = "cn.mmdb" }
+  if filepath.Clean(dir) != "output" || name != "cn.mmdb" { return countryOutput{}, errors.New("config.json: output must target output/cn.mmdb") }
+  wanted, ok := args["wantedList"].([]any)
+  if !ok { return countryOutput{}, errors.New("config.json: wantedList is required") }
+  selected := map[string]bool{}
+  for _, item := range wanted { if value, ok := item.(string); ok { selected[strings.ToLower(value)] = true } }
+  if !selected["cn"] || !selected["private"] || len(selected) != 2 { return countryOutput{}, errors.New("config.json: wantedList must contain only cn and private") }
+  return countryOutput{OutputDir:dir, OutputName:name}, nil
+}
+
+// --- MaxMind CSV 与 IP 网段解析 ---
+func addMaxMindCN(paths [3]string, builder *netipx.IPSetBuilder) (int, error) {
+  file, err := os.Open(paths[0])
+  if err != nil { return 0, err }
+  reader := csv.NewReader(file)
+  reader.FieldsPerRecord = -1
+  if _, err := reader.Read(); err != nil { file.Close(); return 0, err }
+  countries := map[string]string{}
+  for {
+    row, err := reader.Read()
+    if err == io.EOF { break }
+    if err != nil { file.Close(); return 0, err }
+    if len(row) < 5 { file.Close(); return 0, errors.New("invalid locations CSV row") }
+    id, code := strings.TrimSpace(row[0]), strings.ToUpper(strings.TrimSpace(row[4]))
+    if id != "" && code != "" { countries[id] = code }
+  }
+  if err := file.Close(); err != nil { return 0, err }
+  if len(countries) == 0 { return 0, errors.New("empty country locations") }
+  total := 0
+  for i, family := range []string{"ipv4", "ipv6"} {
+    count, err := addMaxMindBlocks(paths[i+1], family, countries, builder)
+    if err != nil { return total, err }
+    total += count
+  }
+  if total == 0 { return 0, errors.New("no CN ranges in MaxMind CSV") }
+  return total, nil
+}
+
+func addMaxMindBlocks(path, family string, countries map[string]string, builder *netipx.IPSetBuilder) (int, error) {
+  file, err := os.Open(path)
+  if err != nil { return 0, err }
+  defer file.Close()
+  reader := csv.NewReader(file)
+  reader.FieldsPerRecord = -1
+  if _, err := reader.Read(); err != nil { return 0, err }
+  count := 0
+  for {
+    row, err := reader.Read()
+    if err == io.EOF { break }
+    if err != nil { return count, err }
+    if len(row) < 4 { return count, errors.New("invalid blocks CSV row") }
+    code := ""
+    for _, id := range row[1:4] { if value := countries[strings.TrimSpace(id)]; value != "" { code = value; break } }
+    if code != "CN" { continue }
+    prefix, err := parsePrefix(row[0])
+    if err != nil { return count, fmt.Errorf("invalid %s prefix %q: %w", family, row[0], err) }
+    if family == "ipv4" && !prefix.Addr().Is4() || family == "ipv6" && !prefix.Addr().Is6() { return count, fmt.Errorf("unexpected address family: %s", prefix) }
+    builder.AddPrefix(prefix)
+    count++
+  }
+  return count, nil
+}
+
+func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (int, error) {
+  count, err := validateRanges(data, family)
+  if err != nil { return 0, err }
+  for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+    prefix, err := parsePrefix(line)
+    if err != nil { continue }
+    if family == "ipv4" && !prefix.Addr().Is4() || family == "ipv6" && !prefix.Addr().Is6() { continue }
+    builder.AddPrefix(prefix)
+  }
+  return count, nil
+}
+
+func parsePrefix(line string) (netip.Prefix, error) {
+  line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+  if i := strings.Index(line, "#"); i >= 0 { line = strings.TrimSpace(line[:i]) }
+  if line == "" { return netip.Prefix{}, errors.New("empty prefix") }
+  prefix, err := netip.ParsePrefix(line)
+  if err != nil {
+    address, addressErr := netip.ParseAddr(line)
+    if addressErr != nil { return netip.Prefix{}, err }
+    prefix = netip.PrefixFrom(address, address.BitLen())
+  }
+  if prefix.Addr().Is4In6() {
+    if prefix.Bits() < 96 { return netip.Prefix{}, errors.New("invalid IPv4-mapped prefix") }
+    prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+  }
+  return prefix.Masked(), nil
+}
+
+// --- CN MMDB 写入与校验 ---
+func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuilder) error {
   source, err := maxminddb.Open(sourcePath)
-  if err != nil {
-    return err
-  }
-  buildEpoch := int64(source.Metadata.BuildEpoch)
-  source.Close()
-  if buildEpoch <= 0 {
-    return errors.New("source Country.mmdb has no valid build epoch")
-  }
+  if err != nil { return err }
+  defer source.Close()
+  if err := source.Verify(); err != nil { return err }
+  epoch := int64(source.Metadata.BuildEpoch)
+  if epoch <= 0 { return errors.New("Country.mmdb has invalid build epoch") }
+  record, err := findCNRecord(source)
+  if err != nil { return err }
 
-  tree, err := mmdbwriter.Load(path, mmdbwriter.Options{
-    BuildEpoch: buildEpoch,
-    IncludeReservedNetworks: true,
-    RecordSize: 24,
+  privateBuilder := new(netipx.IPSetBuilder)
+  for _, value := range privateCIDRs {
+    prefix, err := netip.ParsePrefix(value)
+    if err != nil { return err }
+    privateBuilder.AddPrefix(prefix)
+  }
+  privateSet, err := privateBuilder.IPSet()
+  if err != nil { return err }
+  cnBuilder.RemoveSet(privateSet)
+  cnSet, err := cnBuilder.IPSet()
+  if err != nil { return err }
+
+  writer, err := mmdbwriter.New(mmdbwriter.Options{
+    DatabaseType:"GeoLite2-Country",
+    Description:map[string]string{"en":"Customized GeoLite2 Country database"},
+    Languages:[]string{"de","en","es","fr","ja","pt-BR","ru","zh-CN"},
+    BuildEpoch:epoch,
+    RecordSize:24,
+    IncludeReservedNetworks:true,
   })
-  if err != nil {
-    return err
+  if err != nil { return err }
+  for _, prefix := range cnSet.Prefixes() {
+    if err := writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil { return err }
   }
-
-  tempPath := path + ".tmp"
-  file, err := os.Create(tempPath)
-  if err != nil {
-    return err
+  privateRecord := mmdbtype.Map{"country":mmdbtype.Map{"iso_code":mmdbtype.String("PRIVATE")}}
+  for _, prefix := range privateSet.Prefixes() {
+    if err := writer.Insert(netipx.PrefixIPNet(prefix), privateRecord); err != nil { return err }
   }
-  _, writeErr := tree.WriteTo(file)
+  if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil { return err }
+  temp := outputPath + ".tmp"
+  file, err := os.Create(temp)
+  if err != nil { return err }
+  _, writeErr := writer.WriteTo(file)
   closeErr := file.Close()
-  if writeErr != nil {
-    os.Remove(tempPath)
-    return writeErr
+  if writeErr != nil { os.Remove(temp); return writeErr }
+  if closeErr != nil { os.Remove(temp); return closeErr }
+  return os.Rename(temp, outputPath)
+}
+
+func findCNRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
+  for network := range source.Networks() {
+    var record geoip2.Country
+    if err := network.Decode(&record); err != nil { return nil, err }
+    if !strings.EqualFold(strings.TrimSpace(record.Country.ISOCode), "CN") { continue }
+    return mmdbtype.Map{
+      "continent":mmdbtype.Map{
+        "names":maxMindNames(record.Continent.Names),
+        "code":mmdbtype.String(record.Continent.Code),
+        "geoname_id":mmdbtype.Uint32(record.Continent.GeoNameID),
+      },
+      "country":mmdbtype.Map{
+        "names":maxMindNames(record.Country.Names),
+        "iso_code":mmdbtype.String(record.Country.ISOCode),
+        "geoname_id":mmdbtype.Uint32(record.Country.GeoNameID),
+        "is_in_european_union":mmdbtype.Bool(record.Country.IsInEuropeanUnion),
+      },
+    }, nil
   }
-  if closeErr != nil {
-    os.Remove(tempPath)
-    return closeErr
+  return nil, errors.New("Country.mmdb contains no CN record")
+}
+
+func maxMindNames(names geoip2.Names) mmdbtype.Map {
+  return mmdbtype.Map{
+    "de":mmdbtype.String(names.German),
+    "en":mmdbtype.String(names.English),
+    "es":mmdbtype.String(names.Spanish),
+    "fr":mmdbtype.String(names.French),
+    "ja":mmdbtype.String(names.Japanese),
+    "pt-BR":mmdbtype.String(names.BrazilianPortuguese),
+    "ru":mmdbtype.String(names.Russian),
+    "zh-CN":mmdbtype.String(names.SimplifiedChinese),
   }
-  return os.Rename(tempPath, path)
+}
+
+var privateCIDRs = []string{
+  "0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8",
+  "169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24",
+  "192.31.196.0/24","192.52.193.0/24","192.88.99.0/24","192.168.0.0/16",
+  "198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/4",
+  "240.0.0.0/4","255.255.255.255/32","::/127","64:ff9b::/96",
+  "64:ff9b:1::/48","100::/64","2001::/23","2001:db8::/32",
+  "2620:4f:8000::/48","3fff::/20","5f00::/16","fc00::/7","fe80::/10","ff00::/8",
+}
+
+func validateMMDB(path string) error {
+  reader, err := maxminddb.Open(path)
+  if err != nil { return err }
+  defer reader.Close()
+  if err := reader.Verify(); err != nil { return err }
+  if reader.Metadata.DatabaseType == "" || reader.Metadata.BuildEpoch <= 0 { return errors.New("MMDB metadata is incomplete") }
+  count := 0
+  for range reader.Networks() { count++ }
+  if count == 0 { return errors.New("MMDB contains no networks") }
+  return nil
 }
 
 // --- ASN 数据构建与校验 ---
@@ -352,7 +451,7 @@ func buildASN() databaseResult {
   if err := copyFile(source, target); err != nil {
     return databaseResult{Error: err.Error()}
   }
-  if err := runTool("mmdbverify", "-file", target); err != nil {
+  if err := validateMMDB(target); err != nil {
     return databaseResult{Error: fmt.Sprintf("asn.mmdb validation: %v", err)}
   }
   hash, err := hashFile(target)
