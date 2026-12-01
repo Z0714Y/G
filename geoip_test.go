@@ -437,6 +437,7 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
     "asn-hash",
     "2026.12.01.1111.1",
     "最终中国网段数",
+    "最终 cn.mmdb 大小：1024 字节（约 1.0 KiB）",
     "Source A",
     "地址类型 | 状态",
     "| Source A | IPv4 | 成功 | 10 | 8 | 0 |",
