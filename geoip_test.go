@@ -54,6 +54,22 @@ func TestAddTextRangesMergesDuplicates(t *testing.T) {
   }
 }
 
+func TestAddTextRangesReportsRejectedSource(t *testing.T) {
+  builder := new(netipx.IPSetBuilder)
+  stats, err := addTextRanges(builder, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
+  if err == nil {
+    t.Fatal("expected source to be rejected")
+  }
+  if stats.Valid != 1 || stats.Unique != 1 || stats.Invalid != 4 {
+    t.Fatalf("stats = %+v, want valid=1 unique=1 invalid=4", stats)
+  }
+  set, err := builder.IPSet()
+  if err != nil { t.Fatal(err) }
+  if len(set.Prefixes()) != 0 {
+    t.Fatalf("rejected source was added: %v", set.Prefixes())
+  }
+}
+
 func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
   builder := new(netipx.IPSetBuilder)
   first, err := addTextRanges(builder, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
