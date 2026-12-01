@@ -37,12 +37,12 @@ func TestParsePrefix(t *testing.T) {
 func TestAddTextRangesMergesDuplicates(t *testing.T) {
   builder := new(netipx.IPSetBuilder)
   data := []byte("10.0.0.0/8\n10.1.0.0/16\n10.0.0.0/8\n")
-  count, err := addTextRanges(builder, data, "ipv4")
+  stats, err := addTextRanges(builder, data, "ipv4")
   if err != nil {
     t.Fatal(err)
   }
-  if count != 3 {
-    t.Fatalf("count = %d, want 3", count)
+  if stats.Valid != 3 || stats.Unique != 1 || stats.Invalid != 0 {
+    t.Fatalf("stats = %+v, want valid=3 unique=1 invalid=0", stats)
   }
   set, err := builder.IPSet()
   if err != nil {
@@ -51,6 +51,53 @@ func TestAddTextRangesMergesDuplicates(t *testing.T) {
   prefixes := set.Prefixes()
   if len(prefixes) != 1 || prefixes[0].String() != "10.0.0.0/8" {
     t.Fatalf("merged prefixes = %v, want [10.0.0.0/8]", prefixes)
+  }
+}
+
+func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
+  builder := new(netipx.IPSetBuilder)
+  first, err := addTextRanges(builder, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
+  if err != nil { t.Fatal(err) }
+  second, err := addTextRanges(builder, []byte("10.128.0.0/9\n10.128.0.0/9\n"), "ipv4")
+  if err != nil { t.Fatal(err) }
+  if first.Valid != 3 || first.Unique != 1 || second.Valid != 2 || second.Unique != 1 {
+    t.Fatalf("source stats = %+v / %+v", first, second)
+  }
+  set, err := builder.IPSet()
+  if err != nil { t.Fatal(err) }
+  prefixes := set.Prefixes()
+  if len(prefixes) != 1 || prefixes[0].String() != "10.0.0.0/8" {
+    t.Fatalf("merged prefixes = %v, want [10.0.0.0/8]", prefixes)
+  }
+}
+
+func TestCollectCNStatsAndPrivateSubtraction(t *testing.T) {
+  builder := new(netipx.IPSetBuilder)
+  for _, value := range []string{"1.0.0.0/8", "10.0.0.0/7", "10.0.0.0/8", "240e::/16", "fc00::/7"} {
+    builder.AddPrefix(netip.MustParsePrefix(value))
+  }
+  stats, err := collectCNStats(builder, new(cnBuildStats))
+  if err != nil { t.Fatal(err) }
+  if stats.MergedIPv4 != 2 || stats.MergedIPv6 != 2 {
+    t.Fatalf("merged prefixes = %d/%d, want 2/2", stats.MergedIPv4, stats.MergedIPv6)
+  }
+  if stats.PrivateOverlapIPv4 != 1 || stats.PrivateOverlapIPv6 != 1 {
+    t.Fatalf("private overlaps = %d/%d, want 1/1", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
+  }
+  if stats.FinalIPv4 != 2 || stats.FinalIPv6 != 1 {
+    t.Fatalf("final prefixes = %d/%d, want 2/1", stats.FinalIPv4, stats.FinalIPv6)
+  }
+  set, err := builder.IPSet()
+  if err != nil { t.Fatal(err) }
+  for _, value := range []string{"1.1.1.1", "11.1.1.1", "240e::1"} {
+    if !set.Contains(netip.MustParseAddr(value)) {
+      t.Errorf("final CN set does not contain %s", value)
+    }
+  }
+  for _, value := range []string{"10.1.1.1", "fc00::1"} {
+    if set.Contains(netip.MustParseAddr(value)) {
+      t.Errorf("final CN set still contains private address %s", value)
+    }
   }
 }
 
@@ -70,12 +117,12 @@ func TestAddMaxMindCN(t *testing.T) {
     }
   }
   builder := new(netipx.IPSetBuilder)
-  count4, count6, err := addMaxMindCN(paths, builder)
+  count4, count6, unique4, unique6, err := addMaxMindCN(paths, builder)
   if err != nil {
     t.Fatal(err)
   }
-  if count4 != 1 || count6 != 1 {
-    t.Fatalf("counts = %d/%d, want 1/1", count4, count6)
+  if count4 != 1 || count6 != 1 || unique4 != 1 || unique6 != 1 {
+    t.Fatalf("counts = %d/%d, unique = %d/%d, want 1/1 and 1/1", count4, count6, unique4, unique6)
   }
   set, err := builder.IPSet()
   if err != nil {
