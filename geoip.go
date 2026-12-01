@@ -112,15 +112,15 @@ func run() error {
   if err := os.MkdirAll("output", 0755); err != nil {
     return err
   }
-  if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GEODB_SKIP_TOOLCHAIN") != "true" {
+  if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GEOIP_SKIP_TOOLCHAIN") != "true" {
     if err := updateToolchain(); err != nil {
       return err
     }
-    if err := runCmd("go", "build", "-o", "output/geodb-runner", "."); err != nil {
+    if err := runCmd("go", "build", "-o", "output/geoip-runner", "."); err != nil {
       return err
     }
-    cmd := exec.Command("./output/geodb-runner")
-    cmd.Env = append(os.Environ(), "GEODB_SKIP_TOOLCHAIN=true")
+    cmd := exec.Command("./output/geoip-runner")
+    cmd.Env = append(os.Environ(), "GEOIP_SKIP_TOOLCHAIN=true")
     cmd.Stdout = os.Stdout
     cmd.Stderr = os.Stderr
     return cmd.Run()
@@ -823,7 +823,7 @@ func fetchTextSource(uri string) ([]byte, error) {
     if err != nil {
       return nil, err
     }
-    req.Header.Set("User-Agent", "GeoDB/1.0")
+    req.Header.Set("User-Agent", "GeoIP/1.0")
     resp, err := client.Do(req)
     if err != nil {
       lastErr = err
@@ -934,7 +934,7 @@ func writeJobSummary(result buildResult) {
   } else if !result.CN.Success || !result.ASN.Success {
     status = "Partial Success"
   }
-  fmt.Fprintf(file, "## GeoDB build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
+  fmt.Fprintf(file, "## GeoIP build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
   writeDatabaseSummary(file, "cn.mmdb", result.CN)
   writeDatabaseSummary(file, "asn.mmdb", result.ASN)
   successful, skipped, disabled := 0, 0, 0
@@ -990,7 +990,7 @@ func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string
   }
 
   now = now.In(time.FixedZone("CST", 8*60*60))
-  fmt.Fprintln(&report, "# GeoDB 构建报告")
+  fmt.Fprintln(&report, "# GeoIP 构建报告")
   fmt.Fprintf(&report, "\n- 构建时间：%s（北京时间）\n- 触发方式：`%s`\n- 构建状态：**%s**\n", now.Format("2006-01-02 15:04:05"), trigger, status)
   if runID := os.Getenv("GITHUB_RUN_ID"); runID != "" && repo != "" {
     server := os.Getenv("GITHUB_SERVER_URL")
