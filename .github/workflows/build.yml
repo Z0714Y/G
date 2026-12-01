@@ -274,10 +274,10 @@ jobs:
           fi
 
           tag=""
+          release_id=""
           if [ "${#release_files[@]}" -gt 0 ]; then
             date_part="$(TZ=Asia/Shanghai date +%Y.%m.%d)"
             tag=""
-            release_id=""
             draft_reused=false
             expected_assets="$(printf '%s\n' "${release_files[@]}" | xargs -n1 basename | sort | paste -sd, -)"
             drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == true) | "\(.id)|\(.tag_name)"')"
