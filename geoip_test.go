@@ -416,7 +416,7 @@ func TestNextReleaseTagDoesNotDoubleCountNewFormatTags(t *testing.T) {
 func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
   now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
   result := buildResult{
-    Trigger: "workflow_dispatch",
+    Trigger: "手动触发",
     CN: databaseResult{
       Success: true,
       SHA256: "cn-hash",
@@ -429,14 +429,14 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
   }
   report := renderBuildReport(result, "Z0714Y/GeoDB", "2026.12.01.1111.1", []string{"cn.mmdb", "asn.mmdb"}, now)
   for _, want := range []string{
-    "# GeoDB Build Report",
-    "2026-12-01 18:00:00 CST",
-    "workflow_dispatch",
-    "Status: **Success**",
+    "# GeoDB 构建报告",
+    "2026-12-01 18:00:00（北京时间）",
+    "手动触发",
+    "构建状态：**成功**",
     "cn-hash",
     "asn-hash",
     "2026.12.01.1111.1",
-    "Final CN prefixes",
+    "最终中国网段数",
     "Source A",
   } {
     if !strings.Contains(report, want) {
@@ -452,7 +452,7 @@ func TestRenderBuildReportShowsPartialFailure(t *testing.T) {
     ASN: databaseResult{Error: "invalid ASN record"},
   }
   report := renderBuildReport(result, "Z0714Y/GeoDB", "", []string{"cn.mmdb"}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
-  for _, want := range []string{"Partial Success", "cn.mmdb", "Failed", "invalid ASN record", "Release: none"} {
+  for _, want := range []string{"部分成功", "cn.mmdb", "失败", "invalid ASN record", "Release 版本：无"} {
     if !strings.Contains(report, want) {
       t.Errorf("report does not contain %q", want)
     }
