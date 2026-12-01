@@ -1010,16 +1010,10 @@ func fetchSource(uri, token string) ([]byte, error) {
       resp.Body.Close()
       if readErr != nil {
         lastErr = readErr
-      } else if len(body) == 0 || len(body) > maxSourceBytes {
-        lastErr = fmt.Errorf("source response is empty or exceeds %d MiB", maxSourceBytes/(1<<20))
+      } else if len(body) > maxSourceBytes {
+        lastErr = fmt.Errorf("source response exceeds %d MiB", maxSourceBytes/(1<<20))
         return nil, lastErr
-      } else if resp.StatusCode == http.StatusOK {
-        trimmed := bytes.ToLower(bytes.TrimSpace(body))
-        if bytes.HasPrefix(trimmed, []byte("<!doctype html")) || bytes.HasPrefix(trimmed, []byte("<html")) {
-          return nil, errors.New("HTML response")
-        }
-        return body, nil
-      } else {
+      } else if resp.StatusCode != http.StatusOK {
         lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
         if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
           return nil, lastErr
@@ -1039,6 +1033,14 @@ func fetchSource(uri, token string) ([]byte, error) {
             time.Sleep(delay)
           }
         }
+      } else if len(body) == 0 {
+        return nil, errors.New("empty response")
+      } else {
+        trimmed := bytes.ToLower(bytes.TrimSpace(body))
+        if bytes.HasPrefix(trimmed, []byte("<!doctype html")) || bytes.HasPrefix(trimmed, []byte("<html")) {
+          return nil, errors.New("HTML response")
+        }
+        return body, nil
       }
     }
     if try < maxSourceRetries {
@@ -1047,8 +1049,6 @@ func fetchSource(uri, token string) ([]byte, error) {
   }
   return nil, lastErr
 }
-
-// --- 通用文件操作与完整性辅助函数 ---
 func copyFile(source, target string) error {
   input, err := os.Open(source)
   if err != nil {
