@@ -106,6 +106,7 @@ func main() {
   }
 }
 
+// run coordinates toolchain maintenance, independent database builds, reporting, and publication.
 func run() error {
   // Build and validate CN and ASN databases independently.
   if err := os.MkdirAll("output", 0755); err != nil {
@@ -131,6 +132,7 @@ func run() error {
   }
 
   result := buildResult{Trigger: trigger}
+  // CN and ASN do not depend on each other; one successful build is enough to continue publication.
   var wg sync.WaitGroup
   wg.Add(2)
   go func() {
@@ -166,6 +168,7 @@ func run() error {
 }
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
+// buildCN combines enabled CN sources, calculates range statistics, and validates the resulting MMDB.
 func buildCN(sources *[]sourceResult) databaseResult {
   stats := new(cnBuildStats)
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error(), Stats:stats} }
@@ -264,6 +267,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
   }
 
   type fetchedSource struct { body []byte; err error }
+  // Fetch sources concurrently, but cap parallel requests to avoid exhausting network resources.
   fetched := make([]fetchedSource, len(texts))
   sem := make(chan struct{}, maxSourceWorkers)
   var wg sync.WaitGroup
@@ -285,6 +289,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
     name, family := fmt.Sprintf("source-%d", i+1), ""
     if value, ok := args["mark"].(string); ok && value != "" { name = value }
     family, _ = args["onlyIPType"].(string)
+    // A failed optional source is recorded and skipped; other sources remain usable.
     if fetched[i].err != nil {
       *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[i].err.Error()})
       continue
@@ -338,6 +343,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
 
 type countryOutput struct { OutputDir, OutputName string }
 
+// countryOutputConfig restricts configurable output to the repository's expected output/cn.mmdb path.
 func countryOutputConfig(config map[string]any) (countryOutput, error) {
   outputs, ok := config["output"].([]any)
   if !ok || len(outputs) != 1 { return countryOutput{}, errors.New("config.json: exactly one output is required") }
@@ -354,6 +360,7 @@ func countryOutputConfig(config map[string]any) (countryOutput, error) {
 }
 
 // --- MaxMind CSV 与 IP 网段解析 ---
+// addMaxMindCN maps location IDs to country codes, then adds only CN IPv4 and IPv6 blocks.
 func addMaxMindCN(paths [3]string, builder *netipx.IPSetBuilder) (int, int, int, int, error) {
   file, err := os.Open(paths[0])
   if err != nil { return 0, 0, 0, 0, err }
@@ -411,6 +418,7 @@ func addMaxMindBlocks(path, family string, countries map[string]string, builder 
   return count, nil
 }
 
+// addTextRanges parses one text source and records invalid, duplicate, and normalized prefixes.
 func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (rangeStats, error) {
   if family != "ipv4" && family != "ipv6" {
     return rangeStats{}, fmt.Errorf("unsupported IP family %q", family)
@@ -471,6 +479,7 @@ func maxInt(a, b int) int {
   return b
 }
 
+// parsePrefix accepts CIDRs or single IPs, normalizes mapped IPv4, and masks host bits.
 func parsePrefix(line string) (netip.Prefix, error) {
   line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
   if i := strings.Index(line, "#"); i >= 0 { line = strings.TrimSpace(line[:i]) }
@@ -481,6 +490,7 @@ func parsePrefix(line string) (netip.Prefix, error) {
     if addressErr != nil { return netip.Prefix{}, err }
     prefix = netip.PrefixFrom(address, address.BitLen())
   }
+  // Convert IPv4-mapped IPv6 notation to native IPv4 so equivalent ranges deduplicate consistently.
   if prefix.Addr().Is4In6() {
     if prefix.Bits() < 96 { return netip.Prefix{}, errors.New("invalid IPv4-mapped prefix") }
     prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
@@ -492,6 +502,7 @@ func collectCNStats(builder *netipx.IPSetBuilder, stats *cnBuildStats) (cnBuildS
   return collectCNStatsWithPrivate(builder, stats, true)
 }
 
+// collectCNStatsWithPrivate measures merged ranges and optionally removes private/reserved ranges before final counts.
 func collectCNStatsWithPrivate(builder *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) (cnBuildStats, error) {
   merged, err := builder.IPSet()
   if err != nil { return *stats, err }
@@ -546,6 +557,7 @@ func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuil
   return buildCountryMMDBWithPrivate(sourcePath, outputPath, cnBuilder, true)
 }
 
+// buildCountryMMDBWithPrivate copies the source database structure and replaces its network tree with the prepared CN ranges.
 func buildCountryMMDBWithPrivate(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
@@ -672,6 +684,7 @@ func validateCountryMMDB(path string) error {
   return validateCountryMMDBWithPrivate(path, true)
 }
 
+// validateCountryMMDBWithPrivate checks database readability, required country records, and private-range policy.
 func validateCountryMMDBWithPrivate(path string, includePrivate bool) error {
   reader, err := maxminddb.Open(path)
   if err != nil { return err }
@@ -726,6 +739,7 @@ func validateMMDB(path string) error {
 }
 
 // --- ASN 数据构建与校验 ---
+// buildASN downloads, verifies, and validates the ASN database independently of the CN build.
 func buildASN() databaseResult {
   source := filepath.Join("private", "Maxmind", "ASN.mmdb")
   target := filepath.Join("output", "asn.mmdb")
@@ -750,6 +764,7 @@ func buildASN() databaseResult {
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
+// extractCountryCSV safely extracts the required GeoLite2 CSV files from the downloaded archive.
 func extractCountryCSV(archivePath string) error {
   archive, err := zip.OpenReader(archivePath)
   if err != nil {
@@ -812,6 +827,7 @@ func extractCountryCSV(archivePath string) error {
 }
 
 // --- 远程文本源下载与重试 ---
+// fetchText downloads a bounded text source with retries and rejects unsuccessful HTTP responses.
 func fetchText(uri string) ([]byte, error) {
   if !strings.HasPrefix(uri, "https://") {
     return nil, errors.New("source URL must use HTTPS")
@@ -1110,6 +1126,7 @@ type githubRelease struct {
 }
 
 // --- 数据库发布总流程：比对、恢复、提交与发布 ---
+// publishDatabases publishes only successful, changed databases and keeps the mmdb branch and Release consistent.
 func publishDatabases(result buildResult) error {
   repository := os.Getenv("GITHUB_REPOSITORY")
   if repository == "" || os.Getenv("GH_TOKEN") == "" {
@@ -1212,6 +1229,7 @@ func publishDatabases(result buildResult) error {
     }
   }
 
+  // Keep the report in sync with database publication, even when only one database changed.
   shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
     report := renderBuildReport(result, repository, releaseTag, releaseFiles, time.Now())
@@ -1331,6 +1349,7 @@ func fetchPublishedDatabase(repository, branchSHA, name string) ([]byte, bool, e
   return data, true, nil
 }
 
+// createDatabaseCommit creates blobs, a tree, and a commit containing selected databases plus the build report.
 func createDatabaseCommit(repository, parent string, branchExists bool, databases map[string][]byte, report []byte) (string, error) {
   type treeEntry struct {
     Path string `json:"path"`
@@ -1451,6 +1470,7 @@ func nextReleaseTag(releases []githubRelease) (string, error) {
   return nextReleaseTagAt(releases, now), nil
 }
 
+// nextReleaseTagAt generates cumulative and per-day sequence numbers while supporting legacy four-part tags.
 func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
   date := now.Format("2006.01.02")
   dailyMax := make(map[string]int)
@@ -1611,6 +1631,7 @@ func hashBytes(data []byte) string {
 
 // --- 工具链管理模块 ---
 // --- 工具链管理：Go 依赖与 Actions 版本更新 ---
+// updateToolchain upgrades Go modules and workflow actions, tests the result, and restores module files on failure.
 func updateToolchain() error {
   modules := []string{
     "github.com/maxmind/mmdbwriter",
@@ -1725,6 +1746,7 @@ func runCommand(name string, args ...string) error {
 }
 
 // --- GitHub Actions 版本自动更新 ---
+// updateActionReferences replaces configured workflow action refs with their latest stable release tags.
 func updateActionReferences(report *strings.Builder) error {
   path := filepath.Join(".github", "workflows", "build.yml")
   content, err := os.ReadFile(path)
@@ -1812,6 +1834,7 @@ func runtimeVersion() string {
 }
 
 // --- 工具链变更提交与推送 ---
+// commitToolchainUpdates commits changed dependency/workflow files and retries pushes after rebasing main.
 func commitToolchainUpdates() error {
   diff := exec.Command("git", "diff", "--quiet", "--", "go.mod", "go.sum", ".github/workflows/build.yml")
   if err := diff.Run(); err == nil {
