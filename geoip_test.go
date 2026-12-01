@@ -445,9 +445,9 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
       {Name: "Source A", Family: "ipv4", Status: "success", Count: 10, Unique: 8},
     },
   }
-  report := mkReport(result, "Z0714Y/GeoDB", "2026.12.01.1111.1", []string{"cn.mmdb", "asn.mmdb"}, now)
+  report := mkReport(result, "Z0714Y/GeoIP", "2026.12.01.1111.1", []string{"cn.mmdb", "asn.mmdb"}, now)
   for _, want := range []string{
-    "# GeoDB 构建报告",
+    "# GeoIP 构建报告",
     "2026-12-01 18:00:00（北京时间）",
     "手动触发",
     "构建状态：**成功**",
@@ -474,7 +474,7 @@ func TestRenderBuildReportShowsPartialFailure(t *testing.T) {
     CN: databaseResult{Success: true, SHA256: "cn-hash"},
     ASN: databaseResult{Error: "invalid ASN record"},
   }
-  report := mkReport(result, "Z0714Y/GeoDB", "", []string{"cn.mmdb"}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+  report := mkReport(result, "Z0714Y/GeoIP", "", []string{"cn.mmdb"}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
   for _, want := range []string{"部分成功", "cn.mmdb", "失败", "invalid ASN record", "Release 版本：无"} {
     if !strings.Contains(report, want) {
       t.Errorf("report does not contain %q", want)
