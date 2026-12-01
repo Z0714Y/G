@@ -855,7 +855,7 @@ func publishDatabases(result buildResult) error {
   }
 
   branchChanged := changed["cn.mmdb"] || changed["asn.mmdb"]
-  if branchChanged || force {
+  if branchChanged {
     commitSHA, err := createDatabaseCommit(repository, branchSHA, branchExists, current)
     if err != nil {
       return err
@@ -899,7 +899,7 @@ func publishDatabases(result buildResult) error {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
     if err == nil {
       branchStatus := "unchanged"
-      if branchChanged || force {
+      if branchChanged {
         branchStatus = "updated"
       }
       fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n- Recovered pending Releases: %d\n", branchStatus, recovered)
