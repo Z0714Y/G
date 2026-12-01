@@ -44,6 +44,7 @@ type buildResult struct {
 }
 
 const maxSourceBytes = 64 * 1024 * 1024
+const maxSourceRetries = 3
 
 var client = &http.Client{Timeout: 45 * time.Second}
 
@@ -326,7 +327,7 @@ func fetchText(uri string) ([]byte, error) {
     return nil, errors.New("source URL must use HTTPS")
   }
   var lastErr error
-  for attempt := 1; attempt <= 3; attempt++ {
+  for attempt := 1; attempt <= maxSourceRetries; attempt++ {
     request, err := http.NewRequest(http.MethodGet, uri, nil)
     if err != nil {
       return nil, err
@@ -371,7 +372,7 @@ func fetchText(uri string) ([]byte, error) {
         }
       }
     }
-    if attempt < 3 {
+    if attempt < maxSourceRetries {
       time.Sleep(time.Duration(attempt*2) * time.Second)
     }
   }
