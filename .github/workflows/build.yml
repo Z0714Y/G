@@ -77,13 +77,21 @@ jobs:
           update_tool() {
             local module="$1"
             local command="$2"
+            local old_version
+            local new_version
             local backup
+            old_version="$(go list -m "$module" | awk '{print $2}')"
             backup="$(mktemp -d)"
             cp go.mod "$backup/go.mod"
             cp go.sum "$backup/go.sum" 2>/dev/null || true
 
             if go get -tool "$module@latest" && go mod tidy && go tool $command -h >/dev/null 2>&1 && go test ./...; then
-              echo "Updated $module"
+              new_version="$(go list -m "$module" | awk '{print $2}')"
+              if [ "$new_version" = "$old_version" ]; then
+                echo "- $module: unchanged ($new_version)" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "- $module: updated $old_version → $new_version" >> "$GITHUB_STEP_SUMMARY"
+              fi
             else
               cp "$backup/go.mod" go.mod
               if [ -f "$backup/go.sum" ]; then
@@ -91,7 +99,7 @@ jobs:
               else
                 rm -f go.sum
               fi
-              echo "Retained previous version of $module"
+              echo "- $module: update failed; retained $old_version" >> "$GITHUB_STEP_SUMMARY"
             fi
             rm -rf "$backup"
           }
@@ -101,6 +109,13 @@ jobs:
 
           go mod tidy
           go test ./...
+          {
+            echo "## Toolchain"
+            echo "- Go: $(go version)"
+            echo "- geoip: $(go list -m github.com/Loyalsoldier/geoip | awk '{print $2}')"
+            echo "- mmdbverify: $(go list -m github.com/maxmind/mmdbverify | awk '{print $2}')"
+            echo "- mmdbwriter: $(go list -m github.com/maxmind/mmdbwriter | awk '{print $2}')"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Update GitHub Actions versions
         shell: bash
@@ -141,6 +156,11 @@ jobs:
           with open(path, "w", encoding="utf-8") as file:
             file.write(content)
           PY
+
+          {
+            echo "## GitHub Actions"
+            grep -E 'uses: actions/(checkout|setup-go)@' .github/workflows/build.yml | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
