@@ -14,6 +14,26 @@ import (
   "go4.org/netipx"
 )
 
+func TestRepresentedCountryRecord(t *testing.T) {
+  represented := geoip2.RepresentedCountry{
+    Names:geoip2.Names{English:"Test Country"},
+    ISOCode:"TC",
+    Type:"military",
+    GeoNameID:12345,
+    IsInEuropeanUnion:true,
+  }
+  record := representedCountryRecord(represented)
+  if record["iso_code"] != mmdbtype.String("TC") {
+    t.Fatalf("iso_code = %v, want TC", record["iso_code"])
+  }
+  if record["type"] != mmdbtype.String("military") {
+    t.Fatalf("type = %v, want military", record["type"])
+  }
+  if record["geoname_id"] != mmdbtype.Uint32(12345) {
+    t.Fatalf("geoname_id = %v, want 12345", record["geoname_id"])
+  }
+}
+
 func TestParsePrefix(t *testing.T) {
   tests := []struct {
     input string
