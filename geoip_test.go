@@ -1,0 +1,180 @@
+package main
+
+import (
+  "net/netip"
+  "os"
+  "path/filepath"
+  "testing"
+
+  "github.com/maxmind/mmdbwriter"
+  "github.com/maxmind/mmdbwriter/mmdbtype"
+  "github.com/oschwald/geoip2-golang/v2"
+  "github.com/oschwald/maxminddb-golang/v2"
+  "go4.org/netipx"
+)
+
+func TestParsePrefix(t *testing.T) {
+  tests := []struct {
+    input string
+    want string
+  }{
+    {input:"1.2.3.4", want:"1.2.3.4/32"},
+    {input:"2001:db8::1", want:"2001:db8::1/128"},
+    {input:"::ffff:192.0.2.1/128", want:"192.0.2.1/32"},
+    {input:"10.1.2.3/8", want:"10.0.0.0/8"},
+  }
+  for _, test := range tests {
+    got, err := parsePrefix(test.input)
+    if err != nil {
+      t.Fatalf("parsePrefix(%q): %v", test.input, err)
+    }
+    if got.String() != test.want {
+      t.Errorf("parsePrefix(%q) = %s, want %s", test.input, got, test.want)
+    }
+  }
+}
+
+func TestAddTextRangesMergesDuplicates(t *testing.T) {
+  builder := new(netipx.IPSetBuilder)
+  data := []byte("10.0.0.0/8\n10.1.0.0/16\n10.0.0.0/8\n")
+  count, err := addTextRanges(builder, data, "ipv4")
+  if err != nil {
+    t.Fatal(err)
+  }
+  if count != 3 {
+    t.Fatalf("count = %d, want 3", count)
+  }
+  set, err := builder.IPSet()
+  if err != nil {
+    t.Fatal(err)
+  }
+  prefixes := set.Prefixes()
+  if len(prefixes) != 1 || prefixes[0].String() != "10.0.0.0/8" {
+    t.Fatalf("merged prefixes = %v, want [10.0.0.0/8]", prefixes)
+  }
+}
+
+func TestAddMaxMindCN(t *testing.T) {
+  dir := t.TempDir()
+  locations := "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name\n100,en,AS,Asia,CN,China\n200,en,NA,North America,US,United States\n"
+  ipv4 := "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id\n1.0.0.0/8,100,,\n2.0.0.0/8,200,,\n"
+  ipv6 := "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id\n240e::/16,100,,\n"
+  paths := [3]string{
+    filepath.Join(dir, "locations.csv"),
+    filepath.Join(dir, "ipv4.csv"),
+    filepath.Join(dir, "ipv6.csv"),
+  }
+  for i, data := range []string{locations, ipv4, ipv6} {
+    if err := os.WriteFile(paths[i], []byte(data), 0644); err != nil {
+      t.Fatal(err)
+    }
+  }
+  builder := new(netipx.IPSetBuilder)
+  count, err := addMaxMindCN(paths, builder)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if count != 2 {
+    t.Fatalf("count = %d, want 2", count)
+  }
+  set, err := builder.IPSet()
+  if err != nil {
+    t.Fatal(err)
+  }
+  for _, address := range []string{"1.2.3.4", "240e::1"} {
+    if !set.Contains(netip.MustParseAddr(address)) {
+      t.Errorf("CN set does not contain %s", address)
+    }
+  }
+  if set.Contains(netip.MustParseAddr("2.2.2.2")) {
+    t.Error("US range was included in CN set")
+  }
+}
+
+func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
+  dir := t.TempDir()
+  sourcePath := filepath.Join(dir, "Country.mmdb")
+  outputPath := filepath.Join(dir, "cn.mmdb")
+  source, err := mmdbwriter.New(mmdbwriter.Options{
+    DatabaseType:"GeoLite2-Country",
+    Description:map[string]string{"en":"test"},
+    Languages:[]string{"en"},
+    BuildEpoch:1700000000,
+    RecordSize:24,
+    IncludeReservedNetworks:true,
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  sourceRecord := mmdbtype.Map{
+    "continent":mmdbtype.Map{
+      "code":mmdbtype.String("AS"),
+      "geoname_id":mmdbtype.Uint32(6255147),
+      "names":mmdbtype.Map{"en":mmdbtype.String("Asia")},
+    },
+    "country":mmdbtype.Map{
+      "iso_code":mmdbtype.String("CN"),
+      "geoname_id":mmdbtype.Uint32(1814991),
+      "is_in_european_union":mmdbtype.Bool(false),
+      "names":mmdbtype.Map{"en":mmdbtype.String("China")},
+    },
+  }
+  if err := source.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/8")), sourceRecord); err != nil {
+    t.Fatal(err)
+  }
+  file, err := os.Create(sourcePath)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if _, err := source.WriteTo(file); err != nil {
+    file.Close()
+    t.Fatal(err)
+  }
+  if err := file.Close(); err != nil {
+    t.Fatal(err)
+  }
+
+  builder := new(netipx.IPSetBuilder)
+  builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/8"))
+  builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
+  builder.AddPrefix(netip.MustParsePrefix("10.1.0.0/16"))
+  if err := buildCountryMMDB(sourcePath, outputPath, builder); err != nil {
+    t.Fatal(err)
+  }
+  if err := validateMMDB(outputPath); err != nil {
+    t.Fatal(err)
+  }
+
+  reader, err := maxminddb.Open(outputPath)
+  if err != nil {
+    t.Fatal(err)
+  }
+  defer reader.Close()
+  checks := []struct {
+    address string
+    want string
+  }{
+    {address:"1.1.1.1", want:"CN"},
+    {address:"10.1.1.1", want:"PRIVATE"},
+  }
+  for _, check := range checks {
+    found := false
+    for network := range reader.Networks() {
+      if !network.Prefix().Contains(netip.MustParseAddr(check.address)) {
+        continue
+      }
+      var record geoip2.Country
+      if err := network.Decode(&record); err != nil {
+        t.Fatal(err)
+      }
+      if record.Country.ISOCode != check.want {
+        t.Errorf("%s resolved to %q, want %q", check.address, record.Country.ISOCode, check.want)
+      }
+      found = true
+      break
+    }
+    if !found {
+      t.Errorf("no network found for %s", check.address)
+    }
+  }
+}
