@@ -2,6 +2,9 @@
 package main
 
 import (
+  "errors"
+  "net/http"
+  "net/http/httptest"
   "net/netip"
   "os"
   "path/filepath"
@@ -529,5 +532,44 @@ func TestValidateOutputConfigByDatabase(t *testing.T) {
   }
   if _, err := validateOutputConfig(invalid, "cn"); err == nil {
     t.Fatal("duplicate database output was accepted")
+  }
+}
+
+func TestDownloadPrivateFile(t *testing.T) {
+  const token = "test-token"
+  server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    if r.Header.Get("Authorization") != "Bearer "+token {
+      http.Error(w, "unauthorized", http.StatusUnauthorized)
+      return
+    }
+    _, _ = w.Write([]byte("validated test payload"))
+  }))
+  defer server.Close()
+
+  oldClient := client
+  client = server.Client()
+  defer func() { client = oldClient }()
+  t.Setenv("TOKEN", token)
+
+  path := filepath.Join(t.TempDir(), "private.mmdb")
+  err := downloadPrivateFile(server.URL, path, func(file string) error {
+    data, err := os.ReadFile(file)
+    if err != nil {
+      return err
+    }
+    if string(data) != "validated test payload" {
+      return errors.New("unexpected downloaded content")
+    }
+    return nil
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  data, err := os.ReadFile(path)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if string(data) != "validated test payload" {
+    t.Fatalf("downloaded content = %q", data)
   }
 }
