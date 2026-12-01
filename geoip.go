@@ -1229,7 +1229,7 @@ func updateToolchain() error {
     restoreModuleFiles(oldMod, oldSum)
     fmt.Fprintf(&report, "- Status: failed; previous dependency files restored\n- Reason: %v\n", updateErr)
   } else {
-    fmt.Fprintln(&report, "- Status: updated and tests passed")
+    fmt.Fprintln(&report, "- Status: update check and tests passed")
   }
 
   if err := runCommand("go", "mod", "tidy"); err != nil {
@@ -1241,13 +1241,20 @@ func updateToolchain() error {
 
   fmt.Fprintln(&report, "\n| Module | Previous | Current | Result |")
   fmt.Fprintln(&report, "|---|---|---|---|")
+  updatedModules := 0
   for _, module := range modules {
     current := moduleVersion(module)
     status := "unchanged"
     if oldVersions[module] != current {
       status = "updated"
+      updatedModules++
     }
     fmt.Fprintf(&report, "| %s | %s | %s | %s |\n", module, oldVersions[module], current, status)
+  }
+  if updatedModules == 0 {
+    fmt.Fprintln(&report, "\n- Dependency result: no version changes")
+  } else {
+    fmt.Fprintf(&report, "\n- Dependency result: %d module(s) updated\n", updatedModules)
   }
 
   if err := updateActionReferences(&report); err != nil {
