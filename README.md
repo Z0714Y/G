@@ -13,6 +13,7 @@ The workflow runs daily at 05:00 China Standard Time and can also be started man
 - Manual runs force-commit and publish every database that builds and passes validation, even when its contents are unchanged.
 - A failed database never replaces its previous valid version.
 - Successful databases are published to the `mmdb` branch and GitHub Releases.
+- `report.md` is committed to the `mmdb` branch with each database publication; it is not included in Release assets. Scheduled runs with no database changes do not create a report-only commit.
 - Historical Releases are retained.
 - Go tool dependencies and GitHub Actions references are checked for stable updates on every run. Validated updates are committed directly to `main`.
 - Publication and recovery are handled by the Go program; the workflow only prepares the environment and private inputs.
@@ -31,7 +32,7 @@ The private checkout uses the `TOKEN` repository secret. No MaxMind database is 
 
 - `config.json`: CN input sources and conversion settings.
 - `geoip.go`: all Go modules, clearly separated by section headers, covering CN and ASN processing, MMDB conversion, validation, publication, Release management, CDN refresh, toolchain updates, and reporting.
-- `geoip_test.go`: tests for CIDR parsing, source filtering, deduplication, private-range priority, database metadata, and Release tags.
+- `geoip_test.go`: tests for CIDR parsing, source filtering, deduplication, private-range priority, database metadata, Release tags, and build reports.
 - `config.json` → `mergeMaxMindCN`: `true` merges CN ranges from MaxMind CSV and all configured text sources; `false` uses only text sources. The default is `true`. Duplicate and overlapping CN ranges are merged, with private ranges taking priority.
 - `go.mod` and `go.sum`: Go module dependencies.
 - `.github/workflows/build.yml`: triggers, private checkout, and Go environment.
