@@ -1,33 +1,32 @@
 package main
 
 import (
-
+  "archive/zip"
   "bytes"
-  "errors"
-  "fmt"
-  "io"
-  "os"
-  "regexp"
-  "strconv"
-  "strings"
-  "sync"
-  "time"
-"bytes"
   "crypto/sha256"
   "encoding/base64"
   "encoding/csv"
   "encoding/hex"
   "encoding/json"
+  "errors"
+  "fmt"
+  "io"
+  "net/http"
+  "net/netip"
+  "os"
+  "os/exec"
+  "path/filepath"
+  "regexp"
+  "strconv"
+  "strings"
+  "sync"
+  "time"
+
   "github.com/maxmind/mmdbwriter"
   "github.com/maxmind/mmdbwriter/mmdbtype"
   "github.com/oschwald/geoip2-golang/v2"
   "github.com/oschwald/maxminddb-golang/v2"
   "go4.org/netipx"
-  "net/http"
-  "net/netip"
-  "os/exec"
-  "path/filepath"
-"archive/zip"
 )
 
 // --- 构建结果与报告数据结构 ---
