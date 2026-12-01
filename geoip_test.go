@@ -411,6 +411,53 @@ func TestNextReleaseTagDoesNotDoubleCountNewFormatTags(t *testing.T) {
   }
 }
 
+
+func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
+  now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+  result := buildResult{
+    Trigger: "workflow_dispatch",
+    CN: databaseResult{
+      Success: true,
+      SHA256: "cn-hash",
+      Stats: &cnBuildStats{FinalIPv4: 12, FinalIPv6: 34, FileSize: 1024},
+    },
+    ASN: databaseResult{Success: true, SHA256: "asn-hash"},
+    Sources: []sourceResult{
+      {Name: "Source A", Family: "ipv4", Status: "success", Count: 10, Unique: 8},
+    },
+  }
+  report := renderBuildReport(result, "Z0714Y/GeoDB", "2026.12.01.1111.1", []string{"cn.mmdb", "asn.mmdb"}, now)
+  for _, want := range []string{
+    "# GeoDB Build Report",
+    "2026-12-01 18:00:00 CST",
+    "workflow_dispatch",
+    "Status: **Success**",
+    "cn-hash",
+    "asn-hash",
+    "2026.12.01.1111.1",
+    "Final CN prefixes",
+    "Source A",
+  } {
+    if !strings.Contains(report, want) {
+      t.Errorf("report does not contain %q", want)
+    }
+  }
+}
+
+func TestRenderBuildReportShowsPartialFailure(t *testing.T) {
+  result := buildResult{
+    Trigger: "schedule",
+    CN: databaseResult{Success: true, SHA256: "cn-hash"},
+    ASN: databaseResult{Error: "invalid ASN record"},
+  }
+  report := renderBuildReport(result, "Z0714Y/GeoDB", "", []string{"cn.mmdb"}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+  for _, want := range []string{"Partial Success", "cn.mmdb", "Failed", "invalid ASN record", "Release: none"} {
+    if !strings.Contains(report, want) {
+      t.Errorf("report does not contain %q", want)
+    }
+  }
+}
+
 func TestParseReleaseTag(t *testing.T) {
   tests := []struct {
     tag string
