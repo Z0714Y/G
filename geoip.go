@@ -158,13 +158,16 @@ func buildCN(sources *[]sourceResult) databaseResult {
     args, _ := entry["args"].(map[string]any)
     switch entry["type"] {
     case "maxmindGeoLite2CountryCSV":
+      if entry["action"] != "add" { return fail(errors.New("MaxMind CSV input action must be add")) }
       hasCSV = true
       for n, key := range []string{"country", "ipv4", "ipv6"} {
         if value, ok := args[key].(string); ok && value != "" { paths[n] = value }
       }
     case "text":
+      if entry["action"] != "add" { return fail(errors.New("text input action must be add")) }
       texts = append(texts, entry)
     case "private":
+      if entry["action"] != "add" { return fail(errors.New("private input action must be add")) }
       hasPrivate = true
     }
   }
@@ -389,7 +392,17 @@ func findCNRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
   for network := range source.Networks() {
     var record geoip2.Country
     if err := network.Decode(&record); err != nil { return nil, err }
-    if !strings.EqualFold(strings.TrimSpace(record.Country.ISOCode), "CN") { continue }
+    country := record.Country
+    if country.ISOCode == "" { country = record.RegisteredCountry }
+    if country.ISOCode == "" && record.RepresentedCountry.ISOCode != "" {
+      country = geoip2.CountryRecord{
+        Names:record.RepresentedCountry.Names,
+        ISOCode:record.RepresentedCountry.ISOCode,
+        GeoNameID:record.RepresentedCountry.GeoNameID,
+        IsInEuropeanUnion:record.RepresentedCountry.IsInEuropeanUnion,
+      }
+    }
+    if !strings.EqualFold(strings.TrimSpace(country.ISOCode), "CN") { continue }
     return mmdbtype.Map{
       "continent":mmdbtype.Map{
         "names":maxMindNames(record.Continent.Names),
@@ -397,10 +410,10 @@ func findCNRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
         "geoname_id":mmdbtype.Uint32(uint32(record.Continent.GeoNameID)),
       },
       "country":mmdbtype.Map{
-        "names":maxMindNames(record.Country.Names),
-        "iso_code":mmdbtype.String(record.Country.ISOCode),
-        "geoname_id":mmdbtype.Uint32(uint32(record.Country.GeoNameID)),
-        "is_in_european_union":mmdbtype.Bool(record.Country.IsInEuropeanUnion),
+        "names":maxMindNames(country.Names),
+        "iso_code":mmdbtype.String(country.ISOCode),
+        "geoname_id":mmdbtype.Uint32(uint32(country.GeoNameID)),
+        "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),
       },
     }, nil
   }
