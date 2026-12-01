@@ -70,6 +70,11 @@ jobs:
           check-latest: true
           cache: true
 
+      - name: Tidy and test Go modules
+        run: |
+          go mod tidy
+          go test ./...
+
       - name: Build, validate, and publish databases
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
