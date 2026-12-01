@@ -93,6 +93,7 @@ type buildResult struct {
 
 // --- 全局限制与公共客户端 ---
 const maxSourceBytes = 64 * 1024 * 1024
+const maxDatabaseBytes = 512 * 1024 * 1024
 const maxSourceRetries = 3
 const maxSourceWorkers = 4
 
@@ -989,65 +990,99 @@ func downloadPrivateFile(uri, path string, prepare func(string) error) error {
 }
 
 func fetchSource(uri, token string) ([]byte, error) {
-  if !strings.HasPrefix(uri, "https://") {
-    return nil, errors.New("source URL must use HTTPS")
+  body, status, err := fetchHTTP(uri, token, nil, maxSourceBytes)
+  if err != nil {
+    return nil, err
   }
+  if status != http.StatusOK {
+    return nil, fmt.Errorf("HTTP %d", status)
+  }
+  if len(body) == 0 {
+    return nil, errors.New("empty response")
+  }
+  trimmed := bytes.ToLower(bytes.TrimSpace(body))
+  if bytes.HasPrefix(trimmed, []byte("<!doctype html")) || bytes.HasPrefix(trimmed, []byte("<html")) {
+    return nil, errors.New("HTML response")
+  }
+  return body, nil
+}
+
+// fetchHTTP 统一处理 HTTPS GET、鉴权、响应大小限制和临时错误重试。
+func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, int, error) {
+  if !strings.HasPrefix(uri, "https://") {
+    return nil, 0, errors.New("request URL must use HTTPS")
+  }
+  if maxBytes <= 0 {
+    return nil, 0, errors.New("response size limit must be positive")
+  }
+
   var lastErr error
-  for try := 1; try <= maxSourceRetries; try++ {
+  for attempt := 1; attempt <= maxSourceRetries; attempt++ {
     req, err := http.NewRequest(http.MethodGet, uri, nil)
     if err != nil {
-      return nil, err
+      return nil, 0, err
     }
     req.Header.Set("User-Agent", "GeoIP/1.0")
+    for key, values := range headers {
+      for _, value := range values {
+        req.Header.Add(key, value)
+      }
+    }
     if token != "" {
       req.Header.Set("Authorization", "Bearer "+token)
     }
+
     resp, err := client.Do(req)
     if err != nil {
       lastErr = err
     } else {
-      body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSourceBytes+1))
+      body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
       resp.Body.Close()
       if readErr != nil {
         lastErr = readErr
-      } else if len(body) > maxSourceBytes {
-        lastErr = fmt.Errorf("source response exceeds %d MiB", maxSourceBytes/(1<<20))
-        return nil, lastErr
-      } else if resp.StatusCode != http.StatusOK {
-        lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-        if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
-          return nil, lastErr
-        }
-        if resp.StatusCode == http.StatusTooManyRequests {
-          retryAfter := resp.Header.Get("Retry-After")
-          delay := time.Duration(0)
-          if seconds, parseErr := time.ParseDuration(retryAfter+"s"); parseErr == nil {
-            delay = seconds
-          } else if retryTime, timeErr := http.ParseTime(retryAfter); timeErr == nil {
-            delay = time.Until(retryTime)
-          }
-          if delay > time.Minute {
-            delay = time.Minute
-          }
-          if delay > 0 {
-            time.Sleep(delay)
-          }
-        }
-      } else if len(body) == 0 {
-        return nil, errors.New("empty response")
+      } else if int64(len(body)) > maxBytes {
+        return nil, resp.StatusCode, fmt.Errorf("response exceeds %d MiB", maxBytes/(1<<20))
+      } else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+        return body, resp.StatusCode, nil
       } else {
-        trimmed := bytes.ToLower(bytes.TrimSpace(body))
-        if bytes.HasPrefix(trimmed, []byte("<!doctype html")) || bytes.HasPrefix(trimmed, []byte("<html")) {
-          return nil, errors.New("HTML response")
+        if !retryableHTTPStatus(resp.StatusCode) {
+          return body, resp.StatusCode, nil
         }
-        return body, nil
+        lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+        if attempt < maxSourceRetries {
+          time.Sleep(httpRetryDelay(resp, attempt))
+          continue
+        }
       }
     }
-    if try < maxSourceRetries {
-      time.Sleep(time.Duration(try*2) * time.Second)
+
+    if attempt < maxSourceRetries {
+      time.Sleep(time.Duration(attempt*2) * time.Second)
     }
   }
-  return nil, lastErr
+  return nil, 0, lastErr
+}
+
+func retryableHTTPStatus(status int) bool {
+  return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+}
+
+func httpRetryDelay(resp *http.Response, attempt int) time.Duration {
+  delay := time.Duration(attempt*2) * time.Second
+  if value := resp.Header.Get("Retry-After"); value != "" {
+    if seconds, err := strconv.Atoi(value); err == nil {
+      delay = time.Duration(seconds) * time.Second
+    } else if retryTime, err := http.ParseTime(value); err == nil {
+      delay = time.Until(retryTime)
+    }
+  }
+  if delay < 0 {
+    return 0
+  }
+  if delay > time.Minute {
+    return time.Minute
+  }
+  return delay
 }
 func copyFile(source, target string) error {
   input, err := os.Open(source)
@@ -1405,19 +1440,8 @@ func publish(result buildResult) error {
       continue
     }
     url := "https://purge.jsdelivr.net/gh/" + repo + "@mmdb/" + name
-    req, err := http.NewRequest(http.MethodGet, url, nil)
-    if err != nil {
-      cdnFailed = true
-      continue
-    }
-    resp, err := client.Do(req)
-    if err != nil {
-      cdnFailed = true
-      continue
-    }
-    io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-    resp.Body.Close()
-    if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+    _, status, err := fetchHTTP(url, "", nil, 1<<20)
+    if err != nil || status < 200 || status >= 300 {
       cdnFailed = true
     }
   }
@@ -1475,27 +1499,18 @@ func branchSHA(repo string) (string, bool, error) {
 
 func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
   url := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
-  req, err := http.NewRequest(http.MethodGet, url, nil)
+  data, status, err := fetchHTTP(url, "", nil, maxDatabaseBytes)
   if err != nil {
     return nil, false, err
   }
-  resp, err := client.Do(req)
-  if err != nil {
-    return nil, false, err
-  }
-  defer resp.Body.Close()
-  if resp.StatusCode == http.StatusNotFound {
+  if status == http.StatusNotFound {
     return nil, false, nil
   }
-  if resp.StatusCode != http.StatusOK {
-    return nil, false, fmt.Errorf("fetch current %s: HTTP %d", name, resp.StatusCode)
+  if status != http.StatusOK {
+    return nil, false, fmt.Errorf("fetch current %s: HTTP %d", name, status)
   }
-  data, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
-  if err != nil {
-    return nil, false, err
-  }
-  if len(data) == 0 || len(data) >= 512<<20 {
-    return nil, false, fmt.Errorf("current %s is empty or exceeds size limit", name)
+  if len(data) == 0 {
+    return nil, false, fmt.Errorf("current %s is empty", name)
   }
   return data, true, nil
 }
@@ -1930,25 +1945,18 @@ func updateActionRefs(report *strings.Builder) error {
 }
 
 func latestStableRelease(repo string) (string, error) {
-  req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/latest", nil)
+  headers := make(http.Header)
+  headers.Set("Accept", "application/vnd.github+json")
+  headers.Set("X-GitHub-Api-Version", "2022-11-28")
+  body, status, err := fetchHTTP("https://api.github.com/repos/"+repo+"/releases/latest", os.Getenv("GH_TOKEN"), headers, 1<<20)
   if err != nil {
     return "", err
   }
-  req.Header.Set("Accept", "application/vnd.github+json")
-  req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-  if token := os.Getenv("GH_TOKEN"); token != "" {
-    req.Header.Set("Authorization", "Bearer "+token)
-  }
-  resp, err := client.Do(req)
-  if err != nil {
-    return "", err
-  }
-  defer resp.Body.Close()
-  if resp.StatusCode != http.StatusOK {
-    return "", fmt.Errorf("%s latest release: HTTP %d", repo, resp.StatusCode)
+  if status != http.StatusOK {
+    return "", fmt.Errorf("%s latest release: HTTP %d", repo, status)
   }
   var rel map[string]any
-  if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+  if err := json.Unmarshal(body, &rel); err != nil {
     return "", err
   }
   tag, _ := rel["tag_name"].(string)
