@@ -94,7 +94,7 @@ type buildResult struct {
 // --- 全局限制与公共客户端 ---
 const maxSourceBytes = 64 * 1024 * 1024
 const maxDatabaseBytes = 512 * 1024 * 1024
-const maxSourceRetries = 3
+const maxHTTPRetries = 3
 const maxSourceWorkers = 4
 
 var client = &http.Client{Timeout: 45 * time.Second}
@@ -1017,7 +1017,7 @@ func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, 
   }
 
   var lastErr error
-  for attempt := 1; attempt <= maxSourceRetries; attempt++ {
+  for attempt := 1; attempt <= maxHTTPRetries; attempt++ {
     req, err := http.NewRequest(http.MethodGet, uri, nil)
     if err != nil {
       return nil, 0, err
@@ -1049,14 +1049,14 @@ func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, 
           return body, resp.StatusCode, nil
         }
         lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-        if attempt < maxSourceRetries {
+        if attempt < maxHTTPRetries {
           time.Sleep(httpRetryDelay(resp, attempt))
           continue
         }
       }
     }
 
-    if attempt < maxSourceRetries {
+    if attempt < maxHTTPRetries {
       time.Sleep(time.Duration(attempt*2) * time.Second)
     }
   }
