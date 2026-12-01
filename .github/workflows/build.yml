@@ -271,13 +271,6 @@ jobs:
             fi
             commit_sha="$(printf '%s' "$commit_payload" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/commits" --input - --jq '.sha')"
 
-            if [ "$branch_exists" = "true" ]; then
-              ref_payload="$(jq -n --arg sha "$commit_sha" '{sha:$sha,force:false}')"
-              printf '%s' "$ref_payload" | gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/mmdb" --input - >/dev/null
-            else
-              ref_payload="$(jq -n --arg sha "$commit_sha" '{ref:"refs/heads/mmdb",sha:$sha}')"
-              printf '%s' "$ref_payload" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --input - >/dev/null
-            fi
           fi
 
           tag=""
@@ -338,6 +331,52 @@ jobs:
             if [ "$draft_reused" != "true" ]; then
               gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
               release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id" | head -n1)"
+            fi
+          fi
+
+          if [ -z "$tag" ]; then
+            date_part="$(TZ=Asia/Shanghai date +%Y.%m.%d)"
+            drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == true) | "\(.id)|\(.tag_name)"')"
+            while IFS='|' read -r candidate_id candidate; do
+              [ -n "$candidate" ] || continue
+              case "$candidate" in
+                "v$date_part".*) ;;
+                *) continue ;;
+              esac
+              release_info="$(gh api "repos/$GITHUB_REPOSITORY/releases/$candidate_id")"
+              matches=true
+              asset_count="$(printf '%s' "$release_info" | jq '.assets | length')"
+              [ "$asset_count" -gt 0 ] || continue
+              while IFS= read -r asset_name; do
+                case "$asset_name" in
+                  cn.mmdb)
+                    [ "$cn_ok" = "true" ] || matches=false
+                    digest="$(printf '%s' "$release_info" | jq -r '.assets[] | select(.name == "cn.mmdb") | .digest')"
+                    [ "$digest" = "sha256:$new_cn" ] || matches=false
+                    ;;
+                  asn.mmdb)
+                    [ "$asn_ok" = "true" ] || matches=false
+                    digest="$(printf '%s' "$release_info" | jq -r '.assets[] | select(.name == "asn.mmdb") | .digest')"
+                    [ "$digest" = "sha256:$new_asn" ] || matches=false
+                    ;;
+                  *) matches=false ;;
+                esac
+              done < <(printf '%s' "$release_info" | jq -r '.assets[].name')
+              if [ "$matches" = "true" ]; then
+                tag="$candidate"
+                release_id="$candidate_id"
+                break
+              fi
+            done <<< "$drafts"
+          fi
+
+          if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
+            if [ "$branch_exists" = "true" ]; then
+              ref_payload="$(jq -n --arg sha "$commit_sha" '{sha:$sha,force:false}')"
+              printf '%s' "$ref_payload" | gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/mmdb" --input - >/dev/null
+            else
+              ref_payload="$(jq -n --arg sha "$commit_sha" '{ref:"refs/heads/mmdb",sha:$sha}')"
+              printf '%s' "$ref_payload" | gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --input - >/dev/null
             fi
           fi
 
