@@ -1,11 +1,6 @@
 name: build.yml
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - geoip.go
   schedule:
     - cron: "0 21 * * *"
   workflow_dispatch:
