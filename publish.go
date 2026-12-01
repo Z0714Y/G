@@ -178,13 +178,13 @@ func publishDatabases(result buildResult) error {
     if err == nil {
       branchStatus := "unchanged"
       if shouldCommit {
-        branchStatus = "updated"
+        branchStatus = "committed"
       }
       fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n- Recovered pending Releases: %d\n", branchStatus, recovered)
       if releaseTag != "" {
         fmt.Fprintf(file, "- Release: [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
       } else {
-        fmt.Fprintln(file, "- Release: not created (no changed database)")
+        fmt.Fprintln(file, "- Release: not created (no database selected for publication)")
       }
       if cdnFailed {
         fmt.Fprintln(file, "- jsDelivr purge: failed")
