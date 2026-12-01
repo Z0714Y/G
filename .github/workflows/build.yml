@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "0 21 * * *"
   workflow_dispatch:
+    inputs:
+      test_only:
+        description: "true: run tests only; false: build and publish"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -70,4 +76,5 @@ jobs:
           GO_VERSION: ${{ steps.go.outputs.version }}
           GH_TOKEN: ${{ secrets.TOKEN }}
           FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          TEST_ONLY: ${{ inputs.test_only && 'true' || 'false' }}
         run: go run .
