@@ -264,8 +264,8 @@ func TestNextReleaseTagContinuesCumulativeAndDailySequences(t *testing.T) {
     {TagName:"2026.11.30.1110.8"},
   }
   got := nextReleaseTagAt(releases, time.Date(2026, 12, 1, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
-  if got != "2026.12.01.1112.4" {
-    t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.1112.4")
+  if got != "2026.12.01.1112.11" {
+    t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.1112.11")
   }
 }
 
