@@ -9,14 +9,14 @@ permissions:
   contents: write
 
 concurrency:
-  group: geodb-main-mmdb-release
+  group: geoip-main-mmdb-release
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout GeoDB
+      - name: Checkout GeoIP
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
@@ -46,7 +46,7 @@ jobs:
 
           request = urllib.request.Request(
             "https://go.dev/dl/?mode=json",
-            headers={"User-Agent": "GeoDB"}
+            headers={"User-Agent": "GeoIP"}
           )
           with urllib.request.urlopen(request, timeout=30) as response:
             releases = json.load(response)
