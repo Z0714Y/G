@@ -1188,19 +1188,68 @@ func listReleases(repository string) ([]githubRelease, error) {
 }
 
 func nextReleaseTag(releases []githubRelease) (string, error) {
-  date := time.Now().In(time.FixedZone("CST", 8*60*60)).Format("2006.01.02")
-  sequence := 1
+  now := time.Now().In(time.FixedZone("CST", 8*60*60))
+  return nextReleaseTagAt(releases, now), nil
+}
+
+func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
+  date := now.Format("2006.01.02")
+  dailyMax := make(map[string]int)
+  cumulativeMax := 0
+
   for _, release := range releases {
-    prefix := "v" + date + "."
-    if !strings.HasPrefix(release.TagName, prefix) {
+    releaseDate, cumulative, daily, ok := parseReleaseTag(release.TagName)
+    if !ok {
       continue
     }
-    value, err := strconv.Atoi(strings.TrimPrefix(release.TagName, prefix))
-    if err == nil && value >= sequence {
-      sequence = value + 1
+    if daily > dailyMax[releaseDate] {
+      dailyMax[releaseDate] = daily
+    }
+    if cumulative > cumulativeMax {
+      cumulativeMax = cumulative
     }
   }
-  return fmt.Sprintf("v%s.%d", date, sequence), nil
+
+  cumulativeTotal := 0
+  for _, daily := range dailyMax {
+    cumulativeTotal += daily
+  }
+  if cumulativeMax > cumulativeTotal {
+    cumulativeTotal = cumulativeMax
+  }
+
+  return fmt.Sprintf("%s.%d.%d", date, cumulativeTotal+1, dailyMax[date]+1)
+}
+
+func parseReleaseTag(tag string) (string, int, int, bool) {
+  tag = strings.TrimPrefix(tag, "v")
+  parts := strings.Split(tag, ".")
+  if len(parts) != 4 && len(parts) != 5 {
+    return "", 0, 0, false
+  }
+
+  date := strings.Join(parts[:3], ".")
+  if _, err := time.Parse("2006.01.02", date); err != nil {
+    return "", 0, 0, false
+  }
+
+  if len(parts) == 4 {
+    daily, err := strconv.Atoi(parts[3])
+    if err != nil || daily < 1 {
+      return "", 0, 0, false
+    }
+    return date, 0, daily, true
+  }
+
+  cumulative, err := strconv.Atoi(parts[3])
+  if err != nil || cumulative < 1 {
+    return "", 0, 0, false
+  }
+  daily, err := strconv.Atoi(parts[4])
+  if err != nil || daily < 1 {
+    return "", 0, 0, false
+  }
+  return date, cumulative, daily, true
 }
 
 func releaseNotes(result buildResult, files []string) string {
