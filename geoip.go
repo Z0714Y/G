@@ -9,7 +9,6 @@ import (
   "errors"
   "fmt"
   "io"
-  "net"
   "net/http"
   "net/netip"
   "os"
@@ -448,4 +447,3 @@ func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
   fmt.Fprintln(file)
 }
 
-var _ net.IP
