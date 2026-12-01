@@ -37,14 +37,19 @@ type sourceResult struct {
   Status  string `json:"status"`
   Count   int    `json:"valid"`
   Unique  int    `json:"normalized_prefixes"`
-  Invalid int    `json:"invalid"`
-  Error   string `json:"error,omitempty"`
+  Invalid       int    `json:"invalid"`
+  Duplicates    int    `json:"same_source_duplicates"`
+  CrossDup      int    `json:"cross_source_duplicates"`
+  Overlap       int    `json:"overlapping_prefixes"`
+  Error         string `json:"error,omitempty"`
 }
 
 type rangeStats struct {
-  Valid   int
-  Unique  int
-  Invalid int
+  Valid      int
+  Unique     int
+  Invalid    int
+  Duplicates int
+  Prefixes   []netip.Prefix
 }
 
 type cnBuildStats struct {
@@ -54,6 +59,12 @@ type cnBuildStats struct {
   InputIPv6            int   `json:"input_ipv6"`
   MergedIPv4           int   `json:"merged_ipv4"`
   MergedIPv6           int   `json:"merged_ipv6"`
+  CrossDuplicateIPv4   int   `json:"cross_duplicate_ipv4"`
+  CrossDuplicateIPv6   int   `json:"cross_duplicate_ipv6"`
+  OverlapIPv4          int   `json:"overlap_ipv4"`
+  OverlapIPv6          int   `json:"overlap_ipv6"`
+  AggregationIPv4      int   `json:"aggregation_reduction_ipv4"`
+  AggregationIPv6      int   `json:"aggregation_reduction_ipv6"`
   PrivateOverlapIPv4   int   `json:"private_overlap_ipv4"`
   PrivateOverlapIPv6   int   `json:"private_overlap_ipv6"`
   PrivateIPv4          int   `json:"private_ipv4"`
@@ -218,6 +229,8 @@ func buildCN(sources *[]sourceResult) databaseResult {
 
   builder := new(netipx.IPSetBuilder)
   hasIPv4, hasIPv6 := false, false
+  prior4, prior6 := make([]netip.Prefix, 0), make([]netip.Prefix, 0)
+  sourceUnique4, sourceUnique6 := 0, 0
   if hasCSV {
     count4, count6, unique4, unique6, err := addMaxMindCN(paths, builder)
     if err != nil { return fail(fmt.Errorf("MaxMind CN CSV: %w", err)) }
@@ -225,6 +238,13 @@ func buildCN(sources *[]sourceResult) databaseResult {
     stats.InputIPv4 += count4
     stats.InputIPv6 += count6
     hasIPv4, hasIPv6 = count4 > 0, count6 > 0
+    maxSet, setErr := builder.IPSet()
+    if setErr != nil { return fail(setErr) }
+    for _, prefix := range maxSet.Prefixes() {
+      if prefix.Addr().Is4() { prior4 = append(prior4, prefix) } else { prior6 = append(prior6, prefix) }
+    }
+    sourceUnique4 += unique4
+    sourceUnique6 += unique6
     *sources = append(*sources,
       sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4", Status:"success", Count:count4, Unique:unique4},
       sourceResult{Name:"MaxMind GeoLite2", Family:"ipv6", Status:"success", Count:count6, Unique:unique6},
@@ -258,11 +278,27 @@ func buildCN(sources *[]sourceResult) databaseResult {
       continue
     }
     parsed, err := addTextRanges(builder, fetched[i].body, family)
+    if err == nil {
+      previous := prior4
+      if family == "ipv6" { previous = prior6 }
+      parsed.CrossDup, parsed.Overlap = compareSourcePrefixes(parsed.Prefixes, previous)
+      if family == "ipv4" {
+        stats.CrossDuplicateIPv4 += parsed.CrossDup
+        stats.OverlapIPv4 += parsed.Overlap
+        sourceUnique4 += parsed.Unique
+        prior4 = append(prior4, parsed.Prefixes...)
+      } else {
+        stats.CrossDuplicateIPv6 += parsed.CrossDup
+        stats.OverlapIPv6 += parsed.Overlap
+        sourceUnique6 += parsed.Unique
+        prior6 = append(prior6, parsed.Prefixes...)
+      }
+    }
     if err != nil {
       *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Error:err.Error()})
       continue
     }
-    *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid})
+    *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Duplicates:parsed.Duplicates, CrossDup:parsed.CrossDup, Overlap:parsed.Overlap})
     if family == "ipv4" {
       hasIPv4 = true
       stats.InputIPv4 += parsed.Valid
@@ -275,6 +311,8 @@ func buildCN(sources *[]sourceResult) databaseResult {
 
   var errStats error
   *stats, errStats = collectCNStatsWithPrivate(builder, stats, hasPrivate)
+  stats.AggregationIPv4 = maxInt(0, sourceUnique4-stats.MergedIPv4)
+  stats.AggregationIPv6 = maxInt(0, sourceUnique6-stats.MergedIPv6)
   if errStats != nil { return fail(fmt.Errorf("CN range statistics: %w", errStats)) }
   outputPath := filepath.Join(output.OutputDir, output.OutputName)
   if err := buildCountryMMDBWithPrivate(countryMMDB, outputPath, builder, hasPrivate); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
@@ -368,6 +406,7 @@ func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (ra
   }
   source := new(netipx.IPSetBuilder)
   stats := rangeStats{}
+  seen := make(map[netip.Prefix]struct{})
   lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
   for _, line := range lines {
     line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
@@ -383,6 +422,7 @@ func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (ra
       stats.Invalid++
       continue
     }
+    if _, exists := seen[prefix]; exists { stats.Duplicates++ } else { seen[prefix] = struct{}{} }
     source.AddPrefix(prefix)
     stats.Valid++
   }
@@ -393,12 +433,31 @@ func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (ra
   if err != nil {
     return stats, err
   }
-  stats.Unique = len(set.Prefixes())
+  stats.Prefixes = set.Prefixes()
+  stats.Unique = len(stats.Prefixes)
   if stats.Invalid > 3 && stats.Invalid*20 > stats.Valid {
     return stats, fmt.Errorf("too many invalid lines: %d valid, %d invalid", stats.Valid, stats.Invalid)
   }
   builder.AddSet(set)
   return stats, nil
+}
+
+func compareSourcePrefixes(current, previous []netip.Prefix) (int, int) {
+  exact, overlap := 0, 0
+  for _, prefix := range current {
+    foundExact, foundOverlap := false, false
+    for _, old := range previous {
+      if !prefixOverlaps(prefix, old) { continue }
+      if prefix == old { foundExact = true } else { foundOverlap = true }
+    }
+    if foundExact { exact++ } else if foundOverlap { overlap++ }
+  }
+  return exact, overlap
+}
+
+func maxInt(a, b int) int {
+  if a > b { return a }
+  return b
 }
 
 func parsePrefix(line string) (netip.Prefix, error) {
