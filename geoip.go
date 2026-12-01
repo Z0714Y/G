@@ -856,19 +856,3 @@ func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
 
 
 
-// --- GitHub Release 数据结构 ---
-type releaseAsset struct {
-  Name   string `json:"name"`
-  Digest string `json:"digest"`
-}
-
-type githubRelease struct {
-  ID      int64          `json:"id"`
-  TagName string         `json:"tag_name"`
-  Draft   bool           `json:"draft"`
-  Assets  []releaseAsset `json:"assets"`
-}
-
-// --- 数据库发布总流程：比对、恢复、提交与发布 ---
-func publishDatabases(result buildResult) error {
-  repository := os.Getenv("GITHUB_REPOSITORY")
