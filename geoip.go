@@ -25,6 +25,7 @@ import (
   "github.com/oschwald/maxminddb-golang/v2"
 )
 
+// --- 构建结果与报告数据结构 ---
 type sourceResult struct {
   Name   string `json:"name"`
   Family string `json:"family"`
@@ -47,12 +48,14 @@ type buildResult struct {
   Sources []sourceResult `json:"sources"`
 }
 
+// --- 全局限制与公共客户端 ---
 const maxSourceBytes = 64 * 1024 * 1024
 const maxSourceRetries = 3
 const maxSourceWorkers = 4
 
 var client = &http.Client{Timeout: 45 * time.Second}
 
+// --- 程序入口与整体流程调度 ---
 func main() {
   if err := run(); err != nil {
     fmt.Fprintln(os.Stderr, err)
@@ -119,6 +122,7 @@ func run() error {
   return nil
 }
 
+// --- CN 数据构建：数据源获取、筛选与转换 ---
 func buildCN(sources *[]sourceResult) databaseResult {
   fail := func(err error) databaseResult {
     return databaseResult{Error: err.Error()}
@@ -292,6 +296,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
 }
 
 
+// --- CN 数据库元数据规范化 ---
 func normalizeMMDB(path, sourcePath string) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil {
@@ -330,6 +335,7 @@ func normalizeMMDB(path, sourcePath string) error {
   return os.Rename(tempPath, path)
 }
 
+// --- ASN 数据构建与校验 ---
 func buildASN() databaseResult {
   source := filepath.Join("private", "Maxmind", "ASN.mmdb")
   target := filepath.Join("output", "asn.mmdb")
@@ -349,6 +355,7 @@ func buildASN() databaseResult {
   return databaseResult{Success: true, Path: target, SHA256: hash}
 }
 
+// --- MaxMind Country CSV 解压与文件检查 ---
 func extractCountryCSV(archivePath string) error {
   archive, err := zip.OpenReader(archivePath)
   if err != nil {
@@ -404,6 +411,7 @@ func extractCountryCSV(archivePath string) error {
   return nil
 }
 
+// --- 远程文本源下载与重试 ---
 func fetchText(uri string) ([]byte, error) {
   if !strings.HasPrefix(uri, "https://") {
     return nil, errors.New("source URL must use HTTPS")
@@ -461,6 +469,7 @@ func fetchText(uri string) ([]byte, error) {
   return nil, lastErr
 }
 
+// --- IP 网段解析与有效性检查 ---
 // validateRanges rejects malformed or mismatched address families.
 func validateRanges(data []byte, family string) (int, error) {
   if family != "ipv4" && family != "ipv6" {
@@ -500,6 +509,7 @@ func validateRanges(data []byte, family string) (int, error) {
   return valid, nil
 }
 
+// --- 通用文件操作与完整性辅助函数 ---
 func verifyFile(path string) error {
   info, err := os.Stat(path)
   if err != nil {
@@ -545,6 +555,7 @@ func hashFile(path string) (string, error) {
   return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+// --- 外部工具执行 ---
 func runTool(name string, args ...string) error {
   commandArgs := append([]string{"tool", name}, args...)
   command := exec.Command("go", commandArgs...)
@@ -553,6 +564,7 @@ func runTool(name string, args ...string) error {
   return command.Run()
 }
 
+// --- 构建结果摘要输出 ---
 func writeSummary(result buildResult) {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
   if path == "" {
@@ -609,6 +621,7 @@ func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
 
 
 
+// --- GitHub Release 数据结构 ---
 type releaseAsset struct {
   Name   string `json:"name"`
   Digest string `json:"digest"`
@@ -621,6 +634,7 @@ type githubRelease struct {
   Assets  []releaseAsset `json:"assets"`
 }
 
+// --- 数据库发布总流程：比对、恢复、提交与发布 ---
 func publishDatabases(result buildResult) error {
   repository := os.Getenv("GITHUB_REPOSITORY")
   if repository == "" || os.Getenv("GH_TOKEN") == "" {
@@ -791,6 +805,7 @@ func publishDatabases(result buildResult) error {
   return nil
 }
 
+// --- mmdb 分支读取与数据库文件获取 ---
 func currentBranchSHA(repository string) (string, bool, error) {
   output, err := ghCommand("api", "repos/"+repository+"/git/ref/heads/mmdb")
   if err != nil {
@@ -917,6 +932,7 @@ func updateDatabaseBranch(repository string, exists bool, newSHA string) error {
   return err
 }
 
+// --- Release 查询与版本标签管理 ---
 func listReleases(repository string) ([]githubRelease, error) {
   output, err := ghCommand("api", "--paginate", "--slurp", "repos/"+repository+"/releases?per_page=100")
   if err != nil {
@@ -1010,6 +1026,7 @@ func releaseMatches(release githubRelease, databases map[string][]byte) bool {
   return true
 }
 
+// --- Release 草稿发布与 GitHub API 请求 ---
 func publishRelease(repository string, id int64) error {
   _, err := ghAPI(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repository, id), map[string]bool{"draft": false})
   return err
@@ -1040,11 +1057,13 @@ func ghCommandInput(input []byte, args ...string) ([]byte, error) {
   return output, nil
 }
 
+// --- GitHub 命令封装与数据哈希 ---
 func hashBytes(data []byte) string {
   sum := sha256.Sum256(data)
   return hex.EncodeToString(sum[:])
 }
 
+// --- Go 工具链与依赖自动更新 ---
 func updateToolchain() error {
   if version := os.Getenv("GO_VERSION"); version != "" {
     if err := runCommand("go", "mod", "edit", "-go="+version); err != nil {
@@ -1101,6 +1120,7 @@ func updateToolchain() error {
   return commitToolchainUpdates()
 }
 
+// --- Go 模块版本与文件恢复辅助函数 ---
 func moduleVersion(module string) string {
   output, err := exec.Command("go", "list", "-m", module).Output()
   if err != nil {
@@ -1131,6 +1151,7 @@ func runCommand(name string, args ...string) error {
   return command.Run()
 }
 
+// --- GitHub Actions 版本自动更新 ---
 func updateActionReferences(report *strings.Builder) error {
   path := filepath.Join(".github", "workflows", "build.yml")
   content, err := os.ReadFile(path)
@@ -1184,6 +1205,7 @@ func latestStableRelease(repository string) (string, error) {
   return tag, nil
 }
 
+// --- 工具链更新报告 ---
 func writeToolchainSummary(report string) error {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
   if path == "" {
@@ -1211,6 +1233,7 @@ func runtimeVersion() string {
   return strings.TrimSpace(string(output))
 }
 
+// --- 工具链变更提交与推送 ---
 func commitToolchainUpdates() error {
   diff := exec.Command("git", "diff", "--quiet", "--", "go.mod", "go.sum", ".github/workflows/build.yml")
   if err := diff.Run(); err == nil {
