@@ -155,6 +155,40 @@ func TestAddMaxMindCN(t *testing.T) {
   }
 }
 
+func TestValidateMMDBRejectsWrongDatabaseType(t *testing.T) {
+  dir := t.TempDir()
+  path := filepath.Join(dir, "wrong.mmdb")
+  writer, err := mmdbwriter.New(mmdbwriter.Options{
+    DatabaseType:"GeoLite2-Country",
+    Description:map[string]string{"en":"test"},
+    Languages:[]string{"en"},
+    BuildEpoch:1700000000,
+    RecordSize:24,
+    IncludeReservedNetworks:true,
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  record := mmdbtype.Map{"country":mmdbtype.Map{"iso_code":mmdbtype.String("CN")}}
+  if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/8")), record); err != nil {
+    t.Fatal(err)
+  }
+  file, err := os.Create(path)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if _, err := writer.WriteTo(file); err != nil {
+    file.Close()
+    t.Fatal(err)
+  }
+  if err := file.Close(); err != nil {
+    t.Fatal(err)
+  }
+  if err := validateMMDB(path); err == nil {
+    t.Fatal("expected non-ASN database to be rejected")
+  }
+}
+
 func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
   dir := t.TempDir()
   sourcePath := filepath.Join(dir, "Country.mmdb")
@@ -268,6 +302,18 @@ func TestNextReleaseTagContinuesCumulativeAndDailySequences(t *testing.T) {
     t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.01.1112.11")
   }
 }
+
+func TestNextReleaseTagCountsLegacyReleasesAfterCumulativeTag(t *testing.T) {
+  releases := []githubRelease{
+    {TagName:"2026.12.01.1111.10"},
+    {TagName:"v2026.12.02.3"},
+  }
+  got := nextReleaseTagAt(releases, time.Date(2026, 12, 3, 12, 0, 0, 0, time.FixedZone("CST", 8*60*60)))
+  if got != "2026.12.03.1115.1" {
+    t.Fatalf("nextReleaseTagAt() = %q, want %q", got, "2026.12.03.1115.1")
+  }
+}
+
 
 func TestParseReleaseTag(t *testing.T) {
   tests := []struct {
