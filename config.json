@@ -6,7 +6,8 @@
       "action": "use",
       "enabled": true,
       "args": {
-        "path": "./private/Maxmind/Country.mmdb"
+        "path": "./private/Maxmind/Country.mmdb",
+        "url": "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/Country.mmdb"
       }
     },
     {
@@ -16,7 +17,8 @@
         "country": "./geolite2/GeoLite2-Country-Locations-en.csv",
         "ipv4": "./geolite2/GeoLite2-Country-Blocks-IPv4.csv",
         "ipv6": "./geolite2/GeoLite2-Country-Blocks-IPv6.csv",
-        "archive": "./private/Maxmind/GeoLite2-Country-CSV.zip"
+        "archive": "./private/Maxmind/GeoLite2-Country-CSV.zip",
+        "url": "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/GeoLite2-Country-CSV.zip"
       },
       "enabled": true,
       "database": "cn"
@@ -110,7 +112,8 @@
       "action": "copy",
       "enabled": true,
       "args": {
-        "path": "./private/Maxmind/ASN.mmdb"
+        "path": "./private/Maxmind/ASN.mmdb",
+        "url": "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/ASN.mmdb"
       }
     }
   ],
