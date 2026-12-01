@@ -638,6 +638,56 @@ func TestFetchHTTPRetriesTransientStatus(t *testing.T) {
   }
 }
 
+func TestFetchHTTPRejectsHTTPSDowngrade(t *testing.T) {
+  hits := 0
+  target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    hits++
+    _, _ = w.Write([]byte("insecure"))
+  }))
+  defer target.Close()
+  origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    http.Redirect(w, r, target.URL, http.StatusFound)
+  }))
+  defer origin.Close()
+
+  oldClient := client
+  client = origin.Client()
+  defer func() { client = oldClient }()
+
+  if _, _, err := fetchHTTP(origin.URL, "", nil, 1024); err == nil {
+    t.Fatal("expected HTTPS downgrade redirect to be rejected")
+  }
+  if hits != 0 {
+    t.Fatalf("insecure target received %d requests", hits)
+  }
+}
+
+func TestFetchHTTPDoesNotForwardTokenAcrossHosts(t *testing.T) {
+  hits := 0
+  target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    hits++
+    if r.Header.Get("Authorization") != "" {
+      t.Error("Authorization header reached a different host")
+    }
+  }))
+  defer target.Close()
+  origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    http.Redirect(w, r, target.URL, http.StatusFound)
+  }))
+  defer origin.Close()
+
+  oldClient := client
+  client = origin.Client()
+  defer func() { client = oldClient }()
+
+  if _, _, err := fetchHTTP(origin.URL, "test-token", nil, 1024); err == nil {
+    t.Fatal("expected authenticated cross-host redirect to be rejected")
+  }
+  if hits != 0 {
+    t.Fatalf("different host received %d requests", hits)
+  }
+}
+
 func TestFetchHTTPDoesNotRetryClientError(t *testing.T) {
   attempts := 0
   server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
