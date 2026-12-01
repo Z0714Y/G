@@ -862,15 +862,18 @@ func writeSummary(result buildResult) {
   fmt.Fprintf(file, "## GeoDB build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
   writeDatabaseSummary(file, "cn.mmdb", result.CN)
   writeDatabaseSummary(file, "asn.mmdb", result.ASN)
-  successful, skipped := 0, 0
+  successful, skipped, disabled := 0, 0, 0
   for _, source := range result.Sources {
-    if source.Status == "success" {
+    switch source.Status {
+    case "success":
       successful++
-    } else {
+    case "disabled":
+      disabled++
+    default:
       skipped++
     }
   }
-  fmt.Fprintf(file, "\nCN sources: %d successful, %d skipped\n", successful, skipped)
+  fmt.Fprintf(file, "\nCN sources: %d successful, %d skipped, %d disabled\n", successful, skipped, disabled)
   if stats := result.CN.Stats; stats != nil {
     fmt.Fprintln(file, "\n### 中国 IP 网段统计")
     fmt.Fprintln(file, "| 统计项目 | IPv4 | IPv6 |")
@@ -966,6 +969,8 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
       sourceStatus = "失败"
     case "skipped":
       sourceStatus = "跳过"
+    case "disabled":
+      sourceStatus = "已禁用"
     }
     fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d |\n", name, family, sourceStatus, source.Count, source.Unique, source.Invalid)
     if source.Error != "" {
