@@ -35,7 +35,7 @@ type sourceResult struct {
   Family  string `json:"family"`
   Status  string `json:"status"`
   Count   int    `json:"valid"`
-  Unique  int    `json:"unique_prefixes"`
+  Unique  int    `json:"normalized_prefixes"`
   Invalid int    `json:"invalid"`
   Error   string `json:"error,omitempty"`
 }
@@ -830,7 +830,7 @@ func writeSummary(result buildResult) {
     fmt.Fprintf(file, "\nFinal cn.mmdb size: %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
   fmt.Fprintln(file, "\n### CN sources")
-  fmt.Fprintln(file, "| Source | Family | Status | Raw valid | Unique prefixes | Invalid |")
+  fmt.Fprintln(file, "| Source | Family | Status | Raw valid | Normalized prefixes | Invalid |")
   fmt.Fprintln(file, "|---|---|---|---:|---:|---:|")
   for _, source := range result.Sources {
     fmt.Fprintf(file, "| %s | %s | %s | %d | %d | %d |\n", source.Name, source.Family, source.Status, source.Count, source.Unique, source.Invalid)
