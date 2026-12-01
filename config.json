@@ -1,5 +1,4 @@
 {
-  "mergeMaxMindCN": true,
   "input": [
     {
       "type": "maxmindGeoLite2CountryCSV",
