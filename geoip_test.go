@@ -457,7 +457,7 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
     "最终中国网段数",
     "最终 cn.mmdb 大小：1024 字节（约 1.0 KiB）",
     "Source A",
-    "地址类型 | 状态",
+    "数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 来源内重复 | 跨来源重复 | 重叠网段 | 无效条目",
     "| Source A | IPv4 | 成功 | 10 | 8 | 0 | 0 | 0 | 0 |",
   } {
     if !strings.Contains(report, want) {
