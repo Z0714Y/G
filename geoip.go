@@ -1374,6 +1374,15 @@ func updateToolchain() error {
     oldVersions[module] = moduleVersion(module)
   }
 
+  oldMod, err := os.ReadFile("go.mod")
+  if err != nil {
+    return err
+  }
+  oldSum, err := os.ReadFile("go.sum")
+  if err != nil && !os.IsNotExist(err) {
+    return err
+  }
+
   if version := os.Getenv("GO_VERSION"); version != "" {
     if err := runCommand("go", "mod", "edit", "-go="+version); err != nil {
       return err
@@ -1382,8 +1391,6 @@ func updateToolchain() error {
 
   var report strings.Builder
   fmt.Fprintln(&report, "### Go dependencies")
-  oldMod, _ := os.ReadFile("go.mod")
-  oldSum, _ := os.ReadFile("go.sum")
   var updateErr error
   if err := runCommand("go", "get", "-u", "all"); err != nil {
     updateErr = fmt.Errorf("update: %w", err)
