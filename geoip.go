@@ -874,6 +874,81 @@ func writeSummary(result buildResult) {
   }
 }
 
+func renderBuildReport(result buildResult, repository, releaseTag string, updatedFiles []string, now time.Time) string {
+  var report strings.Builder
+  status := "Success"
+  if !result.CN.Success && !result.ASN.Success {
+    status = "Failed"
+  } else if !result.CN.Success || !result.ASN.Success {
+    status = "Partial Success"
+  }
+
+  now = now.In(time.FixedZone("CST", 8*60*60))
+  fmt.Fprintln(&report, "# GeoDB Build Report")
+  fmt.Fprintf(&report, "\n- Build time: %s CST\n- Trigger: `%s`\n- Status: **%s**\n", now.Format("2006-01-02 15:04:05"), result.Trigger, status)
+  if runID := os.Getenv("GITHUB_RUN_ID"); runID != "" && repository != "" {
+    server := os.Getenv("GITHUB_SERVER_URL")
+    if server == "" {
+      server = "https://github.com"
+    }
+    fmt.Fprintf(&report, "- Workflow run: [%s](%s/%s/actions/runs/%s)\n", runID, server, repository, runID)
+  }
+
+  fmt.Fprintln(&report, "\n## Databases")
+  writeDatabaseReport(&report, "cn.mmdb", result.CN)
+  writeDatabaseReport(&report, "asn.mmdb", result.ASN)
+  if len(updatedFiles) > 0 {
+    fmt.Fprintf(&report, "\n- Updated: %s\n", strings.Join(updatedFiles, ", "))
+  } else {
+    fmt.Fprintln(&report, "\n- Updated: none")
+  }
+  if releaseTag != "" {
+    fmt.Fprintf(&report, "- Release: [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
+  } else {
+    fmt.Fprintln(&report, "- Release: none")
+  }
+
+  if stats := result.CN.Stats; stats != nil {
+    fmt.Fprintln(&report, "\n## CN range statistics")
+    fmt.Fprintln(&report, "\n| Metric | IPv4 | IPv6 |")
+    fmt.Fprintln(&report, "|---|---:|---:|")
+    fmt.Fprintf(&report, "| MaxMind raw ranges | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
+    fmt.Fprintf(&report, "| All sources raw valid ranges | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
+    fmt.Fprintf(&report, "| Merged prefixes before Private | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
+    fmt.Fprintf(&report, "| CN prefixes intersecting Private | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
+    fmt.Fprintf(&report, "| Private prefixes | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
+    fmt.Fprintf(&report, "| Final CN prefixes | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
+    fmt.Fprintf(&report, "\nFinal cn.mmdb size: %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
+  }
+
+  fmt.Fprintln(&report, "\n## CN sources")
+  fmt.Fprintln(&report, "\n| Source | Family | Status | Raw valid | Normalized prefixes | Invalid |")
+  fmt.Fprintln(&report, "|---|---|---|---:|---:|---:|")
+  for _, source := range result.Sources {
+    name := strings.ReplaceAll(source.Name, "|", "\\|")
+    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d |\n", name, source.Family, source.Status, source.Count, source.Unique, source.Invalid)
+    if source.Error != "" {
+      fmt.Fprintf(&report, "\n- %s: %s\n", name, strings.ReplaceAll(source.Error, "\n", " "))
+    }
+  }
+  return report.String()
+}
+
+func writeDatabaseReport(report *strings.Builder, name string, result databaseResult) {
+  status := "Failed"
+  if result.Success {
+    status = "Success"
+  }
+  fmt.Fprintf(report, "- **%s**: %s", name, status)
+  if result.SHA256 != "" {
+    fmt.Fprintf(report, " — SHA-256: `%s`", result.SHA256)
+  }
+  if result.Error != "" {
+    fmt.Fprintf(report, " — %s", strings.ReplaceAll(result.Error, "\n", " "))
+  }
+  fmt.Fprintln(report)
+}
+
 func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
   status := "Failed"
   if result.Success {
@@ -1008,7 +1083,8 @@ func publishDatabases(result buildResult) error {
 
   shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
-    commitSHA, err := createDatabaseCommit(repository, branchSHA, branchExists, current)
+    report := renderBuildReport(result, repository, releaseTag, releaseFiles, time.Now())
+    commitSHA, err := createDatabaseCommit(repository, branchSHA, branchExists, current, []byte(report))
     if err != nil {
       return err
     }
@@ -1124,34 +1200,48 @@ func fetchPublishedDatabase(repository, branchSHA, name string) ([]byte, bool, e
   return data, true, nil
 }
 
-func createDatabaseCommit(repository, parent string, branchExists bool, databases map[string][]byte) (string, error) {
+func createDatabaseCommit(repository, parent string, branchExists bool, databases map[string][]byte, report []byte) (string, error) {
   type treeEntry struct {
     Path string `json:"path"`
     Mode string `json:"mode"`
     Type string `json:"type"`
     SHA  string `json:"sha"`
   }
-  entries := make([]treeEntry, 0, 2)
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    data, ok := databases[name]
-    if !ok {
-      continue
-    }
+  entries := make([]treeEntry, 0, 3)
+  addBlob := func(name string, data []byte) error {
     payload := map[string]string{
       "content": base64.StdEncoding.EncodeToString(data),
       "encoding": "base64",
     }
     output, err := ghAPI(http.MethodPost, "repos/"+repository+"/git/blobs", payload)
     if err != nil {
-      return "", err
+      return err
     }
     var blob struct {
       SHA string `json:"sha"`
     }
     if err := json.Unmarshal(output, &blob); err != nil {
-      return "", err
+      return err
+    }
+    if blob.SHA == "" {
+      return fmt.Errorf("GitHub did not return the %s blob SHA", name)
     }
     entries = append(entries, treeEntry{Path: name, Mode: "100644", Type: "blob", SHA: blob.SHA})
+    return nil
+  }
+
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    if data, ok := databases[name]; ok {
+      if err := addBlob(name, data); err != nil {
+        return "", err
+      }
+    }
+  }
+  if len(report) == 0 {
+    return "", errors.New("build report is empty")
+  }
+  if err := addBlob("report.md", report); err != nil {
+    return "", err
   }
 
   treeOutput, err := ghAPI(http.MethodPost, "repos/"+repository+"/git/trees", map[string]any{"tree": entries})
@@ -1164,9 +1254,12 @@ func createDatabaseCommit(repository, parent string, branchExists bool, database
   if err := json.Unmarshal(treeOutput, &tree); err != nil {
     return "", err
   }
+  if tree.SHA == "" {
+    return "", errors.New("GitHub did not return the database tree SHA")
+  }
 
   payload := map[string]any{
-    "message": "Update MMDB databases",
+    "message": "Update MMDB databases and report",
     "tree": tree.SHA,
   }
   if branchExists {
