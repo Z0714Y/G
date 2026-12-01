@@ -20,6 +20,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          token: ${{ secrets.TOKEN }}
 
       - name: Checkout private MaxMind data
         uses: actions/checkout@v7.0.1
