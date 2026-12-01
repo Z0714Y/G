@@ -2,10 +2,10 @@ package main
 
 import (
   "archive/zip"
-  "encoding/csv"
-  "encoding/base64"
   "bytes"
   "crypto/sha256"
+  "encoding/base64"
+  "encoding/csv"
   "encoding/hex"
   "encoding/json"
   "errors"
