@@ -343,7 +343,7 @@ func fetchText(uri string) ([]byte, error) {
       if readErr != nil {
         lastErr = readErr
       } else if len(body) > maxSourceBytes {
-        lastErr = fmt.Errorf("source response exceeds %d MiB", maxSourceBytes/(1<<20))
+        lastErr = fmt.Errorf("source response exceeds the %d MiB limit", maxSourceBytes/(1<<20))
       } else if response.StatusCode >= 200 && response.StatusCode < 300 {
         trimmed := bytes.TrimSpace(body)
         lower := bytes.ToLower(trimmed)
