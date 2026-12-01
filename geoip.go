@@ -272,11 +272,9 @@ func cnBuild(sources *[]sourceResult) databaseResult {
     return fail(errors.New("config.json: CN Country MMDB input is required"))
   }
   if cnURL != "" {
-    if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
+    if err := downloadPrivateFile(cnURL, cnDB, nil); err != nil {
       return fail(fmt.Errorf("Country.mmdb download: %w", err))
     }
-  } else if err := checkFile(cnDB); err != nil {
-    return fail(fmt.Errorf("Country.mmdb: %w", err))
   }
   if !hasCSV && len(texts) == 0 {
     return fail(errors.New("config.json has no enabled CN data sources"))
@@ -286,13 +284,10 @@ func cnBuild(sources *[]sourceResult) databaseResult {
       return fail(errors.New("config.json: CN CSV archive path is required"))
     }
     if csvURL != "" {
-      if err := downloadPrivateFile(csvURL, csvArchive, validateCountryCSVArchive); err != nil {
+      if err := downloadPrivateFile(csvURL, csvArchive, extractCSVArchive); err != nil {
         return fail(fmt.Errorf("Country CSV download: %w", err))
       }
-    } else if err := checkFile(csvArchive); err != nil {
-      return fail(fmt.Errorf("Country CSV archive: %w", err))
-    }
-    if err := extractCSVArchive(csvArchive); err != nil {
+    } else if err := extractCSVArchive(csvArchive); err != nil {
       return fail(fmt.Errorf("Country CSV: %w", err))
     }
   }
@@ -856,15 +851,12 @@ func asnBuild() databaseResult {
     if err := downloadPrivateFile(sourceURL, source, validateASNDatabase); err != nil {
       return fail(fmt.Errorf("ASN.mmdb download: %w", err))
     }
-  } else if err := checkFile(source); err != nil {
+  } else if err := validateASNDatabase(source); err != nil {
     return fail(fmt.Errorf("ASN.mmdb: %w", err))
   }
   target := filepath.Join(output.OutputDir, output.OutputName)
   if err := copyFile(source, target); err != nil {
     return fail(err)
-  }
-  if err := validateASNDatabase(target); err != nil {
-    return databaseResult{Error: fmt.Sprintf("asn.mmdb validation: %v", err)}
   }
   info, err := os.Stat(target)
   if err != nil {
@@ -972,7 +964,7 @@ func downloadPrivateFile(uri, path string, validate func(string) error) error {
         lastErr = readErr
       } else if resp.StatusCode != http.StatusOK {
         lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-        if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
+        if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode != http.StatusTooManyRequests {
           return lastErr
         }
       } else if len(body) == 0 || len(body) > maxSourceBytes {
@@ -1016,51 +1008,6 @@ func downloadPrivateFile(uri, path string, validate func(string) error) error {
   return lastErr
 }
 
-// validateCountryMMDB 确认下载文件是可读取且完整的 Country MMDB。
-func validateCountryMMDB(path string) error {
-  reader, err := maxminddb.Open(path)
-  if err != nil {
-    return err
-  }
-  defer reader.Close()
-  if err := reader.Verify(); err != nil {
-    return err
-  }
-  if !strings.Contains(reader.Metadata.DatabaseType, "Country") {
-    return fmt.Errorf("unexpected MMDB type %q", reader.Metadata.DatabaseType)
-  }
-  return nil
-}
-
-// validateCountryCSVArchive 确认 ZIP 中包含构建所需的三个 Country CSV 文件。
-func validateCountryCSVArchive(path string) error {
-  archive, err := zip.OpenReader(path)
-  if err != nil {
-    return err
-  }
-  defer archive.Close()
-  required := map[string]bool{
-    "GeoLite2-Country-Locations-en.csv": false,
-    "GeoLite2-Country-Blocks-IPv4.csv": false,
-    "GeoLite2-Country-Blocks-IPv6.csv": false,
-  }
-  for _, file := range archive.File {
-    for name := range required {
-      if strings.HasSuffix(file.Name, name) {
-        required[name] = true
-      }
-    }
-  }
-  for name, found := range required {
-    if !found {
-      return fmt.Errorf("archive is missing %s", name)
-    }
-  }
-  return nil
-}
-
-// --- 远程文本源下载与重试 ---
-// fetchTextSource 下载文本数据源，限制响应体大小并在失败时重试；非成功 HTTP 响应不作为有效数据。
 func fetchTextSource(uri string) ([]byte, error) {
   if !strings.HasPrefix(uri, "https://") {
     return nil, errors.New("source URL must use HTTPS")
@@ -1119,17 +1066,6 @@ func fetchTextSource(uri string) ([]byte, error) {
 }
 
 // --- 通用文件操作与完整性辅助函数 ---
-func checkFile(path string) error {
-  info, err := os.Stat(path)
-  if err != nil {
-    return err
-  }
-  if !info.Mode().IsRegular() || info.Size() < 1024 {
-    return errors.New("file is missing, not regular, or too small")
-  }
-  return nil
-}
-
 func copyFile(source, target string) error {
   input, err := os.Open(source)
   if err != nil {
