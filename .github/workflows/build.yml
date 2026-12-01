@@ -194,7 +194,34 @@ jobs:
 
           if [ "$cn_ok" != "true" ] && [ "$asn_ok" != "true" ]; then
             echo "No database passed validation; publication skipped."
-            echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
+            recovered_releases=0
+          pending_drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == true) | .id')"
+          while IFS= read -r pending_id; do
+            [ -n "$pending_id" ] || continue
+            pending_info="$(gh api "repos/$GITHUB_REPOSITORY/releases/$pending_id")"
+            pending_assets="$(printf '%s' "$pending_info" | jq -r '[.assets[].name] | sort | join(",")')"
+            [ -n "$pending_assets" ] || continue
+
+            pending_match=true
+            while IFS= read -r asset_name; do
+              [ -n "$asset_name" ] || continue
+              case "$asset_name" in
+                cn.mmdb|asn.mmdb) ;;
+                *) pending_match=false; break ;;
+              esac
+              [ -f "$publish/$asset_name" ] || { pending_match=false; break; }
+              expected_hash="$(sha256sum "$publish/$asset_name" | cut -d' ' -f1)"
+              actual_hash="$(printf '%s' "$pending_info" | jq -r --arg name "$asset_name" '.assets[] | select(.name == $name) | .digest')"
+              [ "$actual_hash" = "sha256:$expected_hash" ] || { pending_match=false; break; }
+            done < <(printf '%s' "$pending_assets" | tr ',' '\n')
+
+            if [ "$pending_match" = "true" ]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$pending_id" -F draft=false >/dev/null
+              recovered_releases=$((recovered_releases + 1))
+            fi
+          done <<< "$pending_drafts"
+
+          echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
             echo "No database passed validation." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
@@ -395,6 +422,7 @@ jobs:
 
           echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
           echo "- mmdb branch: $([ "$branch_changed" = "true" ] || [ "$force" = "true" ] && echo updated || echo unchanged)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Recovered pending Releases: $recovered_releases" >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$tag" ]; then
             echo "- Release: [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
           else
