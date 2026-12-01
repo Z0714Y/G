@@ -1195,6 +1195,18 @@ func hashBytes(data []byte) string {
 
 // --- Go 工具链与依赖自动更新 ---
 func updateToolchain() error {
+  modules := []string{
+    "github.com/maxmind/mmdbwriter",
+    "github.com/oschwald/geoip2-golang/v2",
+    "github.com/oschwald/maxminddb-golang/v2",
+    "go4.org/netipx",
+  }
+  oldGo := runtimeVersion()
+  oldVersions := make(map[string]string, len(modules))
+  for _, module := range modules {
+    oldVersions[module] = moduleVersion(module)
+  }
+
   if version := os.Getenv("GO_VERSION"); version != "" {
     if err := runCommand("go", "mod", "edit", "-go="+version); err != nil {
       return err
@@ -1202,19 +1214,22 @@ func updateToolchain() error {
   }
 
   var report strings.Builder
+  fmt.Fprintln(&report, "### Go dependencies")
   oldMod, _ := os.ReadFile("go.mod")
   oldSum, _ := os.ReadFile("go.sum")
+  var updateErr error
   if err := runCommand("go", "get", "-u", "all"); err != nil {
-    restoreModuleFiles(oldMod, oldSum)
-    fmt.Fprintln(&report, "- Go dependencies: update failed; previous versions retained")
+    updateErr = fmt.Errorf("update: %w", err)
   } else if err := runCommand("go", "mod", "tidy"); err != nil {
-    restoreModuleFiles(oldMod, oldSum)
-    fmt.Fprintln(&report, "- Go dependencies: tidy failed; previous versions retained")
+    updateErr = fmt.Errorf("tidy: %w", err)
   } else if err := runCommand("go", "test", "./..."); err != nil {
+    updateErr = fmt.Errorf("tests: %w", err)
+  }
+  if updateErr != nil {
     restoreModuleFiles(oldMod, oldSum)
-    fmt.Fprintln(&report, "- Go dependencies: tests failed; previous versions retained")
+    fmt.Fprintf(&report, "- Status: failed; previous dependency files restored\n- Reason: %v\n", updateErr)
   } else {
-    fmt.Fprintln(&report, "- Go dependencies: updated and validated")
+    fmt.Fprintln(&report, "- Status: updated and tests passed")
   }
 
   if err := runCommand("go", "mod", "tidy"); err != nil {
@@ -1223,10 +1238,32 @@ func updateToolchain() error {
   if err := runCommand("go", "test", "./..."); err != nil {
     return err
   }
+
+  fmt.Fprintln(&report, "\n| Module | Previous | Current | Result |")
+  fmt.Fprintln(&report, "|---|---|---|---|")
+  for _, module := range modules {
+    current := moduleVersion(module)
+    status := "unchanged"
+    if oldVersions[module] != current {
+      status = "updated"
+    }
+    fmt.Fprintf(&report, "| %s | %s | %s | %s |\n", module, oldVersions[module], current, status)
+  }
+
   if err := updateActionReferences(&report); err != nil {
     return err
   }
-  if err := writeToolchainSummary(report.String()); err != nil {
+  currentGo := runtimeVersion()
+  fmt.Fprintf(&report, "\n### Go toolchain\n- Previous: %s\n- Current: %s\n", oldGo, currentGo)
+  if oldGo == currentGo {
+    fmt.Fprintln(&report, "- Result: unchanged")
+  } else {
+    fmt.Fprintln(&report, "- Result: updated")
+  }
+
+  reportText := report.String()
+  fmt.Printf("Toolchain update report:\\n%s", reportText)
+  if err := writeToolchainSummary(reportText); err != nil {
     return err
   }
   return commitToolchainUpdates()
@@ -1271,17 +1308,26 @@ func updateActionReferences(report *strings.Builder) error {
     return err
   }
   updated := string(content)
+  fmt.Fprintln(report, "\n### GitHub Actions")
+  fmt.Fprintln(report, "| Action | Previous | Current | Result |")
+  fmt.Fprintln(report, "|---|---|---|---|")
   for _, repository := range []string{"actions/checkout", "actions/setup-go"} {
     tag, err := latestStableRelease(repository)
     if err != nil {
       return err
     }
-    expression := regexp.MustCompile("(uses:[[:space:]]+" + regexp.QuoteMeta(repository) + ")@[^[:space:]]+")
-    if !expression.MatchString(updated) {
+    expression := regexp.MustCompile("(uses:[[:space:]]+" + regexp.QuoteMeta(repository) + ")@([^[:space:]]+)")
+    match := expression.FindStringSubmatch(updated)
+    if len(match) != 3 {
       return fmt.Errorf("could not find %s reference", repository)
     }
+    oldTag := match[2]
     updated = expression.ReplaceAllString(updated, "${1}@"+tag)
-    fmt.Fprintf(report, "- %s: %s\n", repository, tag)
+    status := "unchanged"
+    if oldTag != tag {
+      status = "updated"
+    }
+    fmt.Fprintf(report, "| %s | %s | %s | %s |\n", repository, oldTag, tag, status)
   }
   return os.WriteFile(path, []byte(updated), 0644)
 }
@@ -1328,16 +1374,7 @@ func writeToolchainSummary(report string) error {
     return err
   }
   defer file.Close()
-  fmt.Fprintln(file, "## Toolchain")
-  fmt.Fprintf(file, "- Go: %s\n", strings.TrimSpace(runtimeVersion()))
-  for _, module := range []string{
-    "github.com/maxmind/mmdbwriter",
-    "github.com/oschwald/geoip2-golang/v2",
-    "github.com/oschwald/maxminddb-golang/v2",
-    "go4.org/netipx",
-  } {
-    fmt.Fprintf(file, "- %s: %s\n", module, moduleVersion(module))
-  }
+  fmt.Fprintln(file, "## Toolchain update")
   fmt.Fprintln(file, report)
   return nil
 }
