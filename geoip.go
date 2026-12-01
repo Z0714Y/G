@@ -309,10 +309,17 @@ func fetchText(uri string) ([]byte, error) {
         }
         if response.StatusCode == http.StatusTooManyRequests {
           retryAfter := response.Header.Get("Retry-After")
+          delay := time.Duration(0)
           if seconds, parseErr := time.ParseDuration(retryAfter + "s"); parseErr == nil {
-            time.Sleep(seconds)
-          } else if retryTime, timeErr := http.ParseTime(retryAfter); timeErr == nil && time.Until(retryTime) > 0 {
-            time.Sleep(time.Until(retryTime))
+            delay = seconds
+          } else if retryTime, timeErr := http.ParseTime(retryAfter); timeErr == nil {
+            delay = time.Until(retryTime)
+          }
+          if delay > time.Minute {
+            delay = time.Minute
+          }
+          if delay > 0 {
+            time.Sleep(delay)
           }
         }
       }
