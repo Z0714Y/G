@@ -249,12 +249,9 @@ jobs:
           tag=""
           if [ "${#release_files[@]}" -gt 0 ]; then
             date_part="$(TZ=Asia/Shanghai date +%Y.%m.%d)"
-            existing="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name' || true)"
-            sequence=1
-            while printf '%s\n' "$existing" | grep -qx "v$date_part.$sequence"; do
-              sequence=$((sequence + 1))
-            done
             tag=""
+            release_id=""
+            draft_reused=false
             expected_assets="$(printf '%s\n' "${release_files[@]}" | xargs -n1 basename | sort | paste -sd, -)"
             drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == true) | "\(.id)|\(.tag_name)"')"
             while IFS='|' read -r candidate_id candidate; do
@@ -306,7 +303,7 @@ jobs:
             fi
             if [ "$draft_reused" != "true" ]; then
               gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
-              release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq --arg tag "$tag" '.[] | select(.tag_name == $tag) | .id' | head -n1)"
+              release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id" | head -n1)"
             fi
           fi
 
@@ -316,84 +313,6 @@ jobs:
 
           if [ -n "$tag" ] && [ -n "$release_id" ]; then
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F draft=false >/dev/null
-          fi
-
-          echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
-          echo "- mmdb branch: $([ "$branch_changed" = "true" ] || [ "$force" = "true" ] && echo updated || echo unchanged)" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$tag" ]; then
-            echo "- Release: [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- Release: not created (no changed database)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          cdn_status=0
-          if [ "$cn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$cn_changed" = "true" ]; }; then
-            curl --fail --silent --show-error --retry 2 -X POST "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@mmdb/cn.mmdb" || cdn_status=1
-          fi
-          if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$asn_changed" = "true" ]; }; then
-            curl --fail --silent --show-error --retry 2 -X POST "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@mmdb/asn.mmdb" || cdn_status=1
-          fi
-          if [ "$cdn_status" -eq 0 ]; then
-            echo "- jsDelivr purge: success" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- jsDelivr purge: failed" >> "$GITHUB_STEP_SUMMARY"
-          fi
-\\t' read -r candidate_id candidate; do
-              [ -n "$candidate" ] || continue
-              case "$candidate" in
-                "v$date_part".*) ;;
-                *) continue ;;
-              esac
-              release_info="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$candidate")"
-              actual_assets="$(printf '%s' "$release_info" | jq -r '[.assets[].name] | sort | join(",")')"
-              [ "$actual_assets" = "$expected_assets" ] || continue
-              matches=true
-              if [ "$cn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$cn_changed" = "true" ]; }; then
-                digest="$(printf '%s' "$release_info" | jq -r '.assets[] | select(.name == "cn.mmdb") | .digest')"
-                [ "$digest" = "sha256:$new_cn" ] || matches=false
-              fi
-              if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$asn_changed" = "true" ]; }; then
-                digest="$(printf '%s' "$release_info" | jq -r '.assets[] | select(.name == "asn.mmdb") | .digest')"
-                [ "$digest" = "sha256:$new_asn" ] || matches=false
-              fi
-              if [ "$matches" = "true" ]; then
-                tag="$candidate"
-                break
-              fi
-            done <<< "$drafts"
-
-            if [ -z "$tag" ]; then
-              existing="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[].tag_name' || true)"
-              sequence=1
-              while printf '%s\n' "$existing" | grep -qx "v$date_part.$sequence"; do
-                sequence=$((sequence + 1))
-              done
-              tag="v$date_part.$sequence"
-            fi
-
-            built_at="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
-            notes="$(printf 'Build time: %s\nTrigger: %s\n' "$built_at" "$GITHUB_EVENT_NAME")"
-            if [ "$cn_changed" = "true" ] || [ "$force" = "true" ]; then
-              if [ "$cn_ok" = "true" ]; then
-                notes="$(printf '%s\ncn.mmdb SHA-256: %s' "$notes" "$new_cn")"
-              fi
-            fi
-            if [ "$asn_changed" = "true" ] || [ "$force" = "true" ]; then
-              if [ "$asn_ok" = "true" ]; then
-                notes="$(printf '%s\nasn.mmdb SHA-256: %s' "$notes" "$new_asn")"
-              fi
-            fi
-            if ! gh release view "$tag" >/dev/null 2>&1; then
-              gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
-            fi
-          fi
-
-          if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
-            git -C "$publish" push origin mmdb
-          fi
-
-          if [ -n "$tag" ]; then
-            gh release edit "$tag" --draft=false
           fi
 
           echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
