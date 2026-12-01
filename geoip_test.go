@@ -595,6 +595,24 @@ func TestValidateOutputConfigByDatabase(t *testing.T) {
 }
 
 
+func TestHTTPRetryDelayCapsRetryAfter(t *testing.T) {
+  tests := []struct {
+    value string
+    want time.Duration
+  }{
+    {value:"30", want:30 * time.Second},
+    {value:"999999999999999999999999999999999999", want:time.Minute},
+    {value:"-999999999999999999999999999999999999", want:0},
+  }
+  for _, test := range tests {
+    response := &http.Response{Header:make(http.Header)}
+    response.Header.Set("Retry-After", test.value)
+    if got := httpRetryDelay(response, 1); got != test.want {
+      t.Errorf("httpRetryDelay(%q) = %s, want %s", test.value, got, test.want)
+    }
+  }
+}
+
 func TestFetchHTTPRetriesTransientStatus(t *testing.T) {
   attempts := 0
   server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
