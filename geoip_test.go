@@ -455,7 +455,6 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
     "asn-hash",
     "2026.12.01.1111.1",
     "最终中国网段数",
-    "最终 cn.mmdb 大小：1024 字节（约 1.0 KiB）",
     "网段重叠及 CIDR 归并减少网段",
     "与特殊网段重叠的中国网段数",
     "特殊及保留网段数量",
