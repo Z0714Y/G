@@ -491,6 +491,15 @@ func writeSummary(result buildResult) {
   fmt.Fprintf(file, "## GeoDB build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
   writeDatabaseSummary(file, "cn.mmdb", result.CN)
   writeDatabaseSummary(file, "asn.mmdb", result.ASN)
+  successful, skipped := 0, 0
+  for _, source := range result.Sources {
+    if source.Status == "success" {
+      successful++
+    } else {
+      skipped++
+    }
+  }
+  fmt.Fprintf(file, "\nCN sources: %d successful, %d skipped\n", successful, skipped)
   fmt.Fprintln(file, "\n### CN sources")
   for _, source := range result.Sources {
     fmt.Fprintf(file, "- %s (%s): %s, ranges: %d", source.Name, source.Family, source.Status, source.Count)
