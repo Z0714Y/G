@@ -111,11 +111,6 @@ func run() error {
     return command.Run()
   }
 
-  if os.Getenv("TEST_ONLY") == "true" {
-    fmt.Println("Tests passed; database publication skipped")
-    return nil
-  }
-
   trigger := os.Getenv("GITHUB_EVENT_NAME")
   if trigger == "" {
     trigger = "manual"
