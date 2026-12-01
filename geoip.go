@@ -289,10 +289,12 @@ func fetchText(uri string) ([]byte, error) {
     if err != nil {
       lastErr = err
     } else {
-      body, readErr := io.ReadAll(io.LimitReader(response.Body, 64<<20))
+      body, readErr := io.ReadAll(io.LimitReader(response.Body, (64<<20)+1))
       response.Body.Close()
       if readErr != nil {
         lastErr = readErr
+      } else if len(body) > 64<<20 {
+        lastErr = errors.New("source response exceeds 64 MiB")
       } else if response.StatusCode >= 200 && response.StatusCode < 300 {
         trimmed := bytes.TrimSpace(body)
         lower := bytes.ToLower(trimmed)
