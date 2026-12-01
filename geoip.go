@@ -16,6 +16,9 @@ import (
   "strings"
   "time"
   "os/exec"
+
+  "github.com/maxmind/mmdbwriter"
+  "github.com/oschwald/maxminddb-golang/v2"
 )
 
 type sourceResult struct {
@@ -192,6 +195,9 @@ func buildCN(sources *[]sourceResult) databaseResult {
   }
 
   outputPath := filepath.Join("output", "cn.mmdb")
+  if err := normalizeMMDB(outputPath, countryMMDB); err != nil {
+    return fail(fmt.Errorf("CN metadata normalization: %w", err))
+  }
   if err := runTool("mmdbverify", "-file", outputPath); err != nil {
     return fail(fmt.Errorf("cn.mmdb validation: %w", err))
   }
@@ -200,6 +206,45 @@ func buildCN(sources *[]sourceResult) databaseResult {
     return fail(err)
   }
   return databaseResult{Success: true, Path: outputPath, SHA256: hash}
+}
+
+
+func normalizeMMDB(path, sourcePath string) error {
+  source, err := maxminddb.Open(sourcePath)
+  if err != nil {
+    return err
+  }
+  buildEpoch := int64(source.Metadata.BuildEpoch)
+  source.Close()
+  if buildEpoch <= 0 {
+    return errors.New("source Country.mmdb has no valid build epoch")
+  }
+
+  tree, err := mmdbwriter.Load(path, mmdbwriter.Options{
+    BuildEpoch: buildEpoch,
+    IncludeReservedNetworks: true,
+    RecordSize: 24,
+  })
+  if err != nil {
+    return err
+  }
+
+  tempPath := path + ".tmp"
+  file, err := os.Create(tempPath)
+  if err != nil {
+    return err
+  }
+  _, writeErr := tree.WriteTo(file)
+  closeErr := file.Close()
+  if writeErr != nil {
+    os.Remove(tempPath)
+    return writeErr
+  }
+  if closeErr != nil {
+    os.Remove(tempPath)
+    return closeErr
+  }
+  return os.Rename(tempPath, path)
 }
 
 func buildASN() databaseResult {
