@@ -196,7 +196,6 @@ func readGeoIPConfig() (map[string]any, error) {
 func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   stats := new(cnBuildStats)
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error(), Stats:stats} }
-  var err error
   inputs, ok := config["input"].([]any)
   if !ok {
     return fail(errors.New("config.json: input must be an array"))
