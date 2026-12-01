@@ -49,6 +49,8 @@ type rangeStats struct {
   Unique     int
   Invalid    int
   Duplicates int
+  CrossDup   int
+  Overlap    int
   Prefixes   []netip.Prefix
 }
 
@@ -940,16 +942,19 @@ func writeSummary(result buildResult) {
     fmt.Fprintf(file, "| MaxMind 原始网段数 | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
     fmt.Fprintf(file, "| 所有来源有效原始网段数 | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
     fmt.Fprintf(file, "| 排除特殊网段前合并数量 | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
+    fmt.Fprintf(file, "| 跨来源完全重复网段 | %d | %d |\n", stats.CrossDuplicateIPv4, stats.CrossDuplicateIPv6)
+    fmt.Fprintf(file, "| 跨来源部分重叠网段 | %d | %d |\n", stats.OverlapIPv4, stats.OverlapIPv6)
+    fmt.Fprintf(file, "| CIDR 聚合减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
     fmt.Fprintf(file, "| Merged 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(file, "| 特殊网段数量 written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(file, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
     fmt.Fprintf(file, "\n最终 cn.mmdb 大小：%d 字节（%.1f KiB）\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
   fmt.Fprintln(file, "\n### 数据来源明细")
-  fmt.Fprintln(file, "| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 无效条目 |")
-  fmt.Fprintln(file, "|---|---|---|---:|---:|---:|")
+  fmt.Fprintln(file, "| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 来源内重复 | 跨来源重复 | 重叠网段 | 无效条目 |")
+  fmt.Fprintln(file, "|---|---|---|---:|---:|---:|---:|---:|---:|")
   for _, source := range result.Sources {
-    fmt.Fprintf(file, "| %s | %s | %s | %d | %d | %d |\n", source.Name, source.Family, source.Status, source.Count, source.Unique, source.Invalid)
+    fmt.Fprintf(file, "| %s | %s | %s | %d | %d | %d | %d | %d | %d |\n", source.Name, source.Family, source.Status, source.Count, source.Unique, source.Duplicates, source.CrossDup, source.Overlap, source.Invalid)
     if source.Error != "" { fmt.Fprintf(file, "\n- %s: %s\n", source.Name, source.Error) }
   }
 }
@@ -1003,6 +1008,9 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
     fmt.Fprintf(&report, "| MaxMind 原始网段数 | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
     fmt.Fprintf(&report, "| 所有来源有效原始网段数 | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
     fmt.Fprintf(&report, "| 排除特殊网段前合并数量 | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
+    fmt.Fprintf(&report, "| 跨来源完全重复网段 | %d | %d |\n", stats.CrossDuplicateIPv4, stats.CrossDuplicateIPv6)
+    fmt.Fprintf(&report, "| 跨来源部分重叠网段 | %d | %d |\n", stats.OverlapIPv4, stats.OverlapIPv6)
+    fmt.Fprintf(&report, "| CIDR 聚合减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
     fmt.Fprintf(&report, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(&report, "| 特殊网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(&report, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
@@ -1031,7 +1039,7 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
     case "disabled":
       sourceStatus = "已禁用"
     }
-    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d |\n", name, family, sourceStatus, source.Count, source.Unique, source.Invalid)
+    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d | %d | %d | %d |\n", name, family, sourceStatus, source.Count, source.Unique, source.Duplicates, source.CrossDup, source.Overlap, source.Invalid)
     if source.Error != "" {
       fmt.Fprintf(&report, "\n- %s：错误：%s\n", name, strings.ReplaceAll(source.Error, "\n", " "))
     }
