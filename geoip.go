@@ -213,7 +213,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
       return fail(fmt.Errorf("Country CSV: %w", err))
     }
   }
-  output, err = countryOutputConfig(config, hasPrivate)
+  output, err := countryOutputConfig(config, hasPrivate)
   if err != nil { return fail(err) }
 
   builder := new(netipx.IPSetBuilder)
