@@ -40,7 +40,7 @@ type buildResult struct {
   Sources []sourceResult `json:"sources"`
 }
 
-const maxSourceBytes = 64 << 20
+const maxSourceBytes = 64 * 1024 * 1024
 
 var client = &http.Client{Timeout: 45 * time.Second}
 
