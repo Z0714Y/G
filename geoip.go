@@ -213,7 +213,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
       return fail(fmt.Errorf("Country CSV: %w", err))
     }
   }
-  output, err := countryOutputConfig(config, hasPrivate)
+  output, err := countryOutputConfig(config)
   if err != nil { return fail(err) }
 
   builder := new(netipx.IPSetBuilder)
@@ -289,7 +289,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
 
 type countryOutput struct { OutputDir, OutputName string }
 
-func countryOutputConfig(config map[string]any, includePrivate bool) (countryOutput, error) {
+func countryOutputConfig(config map[string]any) (countryOutput, error) {
   outputs, ok := config["output"].([]any)
   if !ok || len(outputs) != 1 { return countryOutput{}, errors.New("config.json: exactly one output is required") }
   entry, ok := outputs[0].(map[string]any)
@@ -301,18 +301,6 @@ func countryOutputConfig(config map[string]any, includePrivate bool) (countryOut
   if dir == "" { dir = "./output" }
   if name == "" { name = "cn.mmdb" }
   if filepath.Clean(dir) != "output" || name != "cn.mmdb" { return countryOutput{}, errors.New("config.json: output must target output/cn.mmdb") }
-  wanted, ok := args["wantedList"].([]any)
-  if !ok { return countryOutput{}, errors.New("config.json: wantedList is required") }
-  selected := map[string]bool{}
-  for _, item := range wanted { if value, ok := item.(string); ok { selected[strings.ToLower(value)] = true } }
-  expected := map[string]bool{"cn":true}
-  if includePrivate { expected["private"] = true }
-  if len(selected) != len(expected) {
-    return countryOutput{}, errors.New("config.json: wantedList does not match enabled input types")
-  }
-  for item := range expected {
-    if !selected[item] { return countryOutput{}, errors.New("config.json: wantedList does not match enabled input types") }
-  }
   return countryOutput{OutputDir:dir, OutputName:name}, nil
 }
 
