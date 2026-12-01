@@ -2012,7 +2012,7 @@ func latestStableRelease(repo string) (string, error) {
   headers := make(http.Header)
   headers.Set("Accept", "application/vnd.github+json")
   headers.Set("X-GitHub-Api-Version", "2022-11-28")
-  body, status, err := fetchHTTP("https://api.github.com/repos/"+repo+"/releases/latest", os.Getenv("GH_TOKEN"), headers, 1<<20)
+  body, status, err := fetchHTTP("https://api.github.com/repos/"+repo+"/releases/latest", "", headers, 1<<20)
   if err != nil {
     return "", err
   }
