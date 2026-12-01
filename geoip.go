@@ -92,11 +92,13 @@ type buildResult struct {
 }
 
 // --- 全局限制与公共客户端 ---
-const maxSourceBytes = 64 * 1024 * 1024
-const maxPrivateSourceBytes = 256 * 1024 * 1024
-const maxDatabaseBytes = 512 * 1024 * 1024
-const maxHTTPAttempts = 3
-const maxSourceWorkers = 4
+const (
+  maxSourceBytes = 64 * 1024 * 1024
+  maxPrivateSourceBytes = 256 * 1024 * 1024
+  maxDatabaseBytes = 512 * 1024 * 1024
+  maxHTTPAttempts = 3
+  maxSourceWorkers = 4
+)
 
 var (
   client = &http.Client{Timeout: 45 * time.Second}
@@ -695,12 +697,10 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   if err != nil { return err }
   _, writeErr := writer.WriteTo(file)
   closeErr := file.Close()
-  if writeErr != nil { os.Remove(temp); return writeErr }
-  if closeErr != nil { os.Remove(temp); return closeErr }
-  if err := os.Rename(temp, out); err != nil {
-    os.Remove(temp)
-    return err
-  }
+  defer os.Remove(temp)
+  if writeErr != nil { return writeErr }
+  if closeErr != nil { return closeErr }
+  if err := os.Rename(temp, out); err != nil { return err }
   return nil
 }
 
@@ -894,13 +894,9 @@ func asnBuild(config map[string]any) databaseResult {
     return fail(err)
   }
   info, err := os.Stat(target)
-  if err != nil {
-    return databaseResult{Error: err.Error()}
-  }
+  if err != nil { return fail(err) }
   hash, err := sha256File(target)
-  if err != nil {
-    return databaseResult{Error: err.Error()}
-  }
+  if err != nil { return fail(err) }
   return databaseResult{Success: true, Path: target, SHA256: hash, Size: info.Size()}
 }
 
@@ -999,27 +995,17 @@ func downloadPrivateFile(uri, path string, prepare func(string) error) error {
     return err
   }
   tempPath := temp.Name()
+  defer os.Remove(tempPath)
   _, writeErr := temp.Write(body)
   syncErr := temp.Sync()
   closeErr := temp.Close()
-  if writeErr != nil || syncErr != nil || closeErr != nil {
-    os.Remove(tempPath)
-    if writeErr != nil {
-      return writeErr
-    }
-    if syncErr != nil {
-      return syncErr
-    }
-    return closeErr
-  }
+  if writeErr != nil { return writeErr }
+  if syncErr != nil { return syncErr }
+  if closeErr != nil { return closeErr }
   if err := prepare(tempPath); err != nil {
-    os.Remove(tempPath)
     return fmt.Errorf("download validation: %w", err)
   }
-  if err := os.Rename(tempPath, path); err != nil {
-    os.Remove(tempPath)
-    return err
-  }
+  if err := os.Rename(tempPath, path); err != nil { return err }
   return nil
 }
 
@@ -2019,13 +2005,15 @@ func latestStableRelease(repo string) (string, error) {
   if status != http.StatusOK {
     return "", fmt.Errorf("%s latest release: HTTP %d", repo, status)
   }
-  var rel map[string]any
+  var rel struct {
+    TagName string `json:"tag_name"`
+    Draft bool `json:"draft"`
+    Prerelease bool `json:"prerelease"`
+  }
   if err := json.Unmarshal(body, &rel); err != nil {
     return "", err
   }
-  tag, _ := rel["tag_name"].(string)
-  draft, _ := rel["draft"].(bool)
-  prerelease, _ := rel["prerelease"].(bool)
+  tag := rel.TagName
   if draft || prerelease || !regexp.MustCompile("^v[0-9]+\\.[0-9]+\\.[0-9]+$").MatchString(tag) {
     return "", fmt.Errorf("%s latest release is not a stable semantic version", repo)
   }
