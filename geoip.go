@@ -16,6 +16,7 @@ import (
   "os/exec"
   "path/filepath"
   "regexp"
+  "strconv"
   "strings"
   "sync"
   "time"
@@ -634,15 +635,17 @@ func publishDatabases(result buildResult) error {
   published := make(map[string][]byte, 2)
   current := make(map[string][]byte, 2)
   oldHashes := make(map[string]string, 2)
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    data, found, err := fetchPublishedDatabase(repository, name)
-    if err != nil {
-      return err
-    }
-    if found {
-      published[name] = data
-      current[name] = data
-      oldHashes[name] = hashBytes(data)
+  if branchExists {
+    for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+      data, found, err := fetchPublishedDatabase(repository, branchSHA, name)
+      if err != nil {
+        return err
+      }
+      if found {
+        published[name] = data
+        current[name] = data
+        oldHashes[name] = hashBytes(data)
+      }
     }
   }
 
@@ -726,7 +729,7 @@ func publishDatabases(result buildResult) error {
     if err != nil {
       return err
     }
-    if err := updateDatabaseBranch(repository, branchSHA, branchExists, commitSHA); err != nil {
+    if err := updateDatabaseBranch(repository, branchExists, commitSHA); err != nil {
       return err
     }
   }
@@ -810,8 +813,8 @@ func currentBranchSHA(repository string) (string, bool, error) {
   return ref.Object.SHA, true, nil
 }
 
-func fetchPublishedDatabase(repository, name string) ([]byte, bool, error) {
-  url := "https://raw.githubusercontent.com/" + repository + "/mmdb/" + name
+func fetchPublishedDatabase(repository, branchSHA, name string) ([]byte, bool, error) {
+  url := "https://raw.githubusercontent.com/" + repository + "/" + branchSHA + "/" + name
   request, err := http.NewRequest(http.MethodGet, url, nil)
   if err != nil {
     return nil, false, err
@@ -903,7 +906,7 @@ func createDatabaseCommit(repository, parent string, branchExists bool, database
   return commit.SHA, nil
 }
 
-func updateDatabaseBranch(repository, oldSHA string, exists bool, newSHA string) error {
+func updateDatabaseBranch(repository string, exists bool, newSHA string) error {
   if exists {
     payload := map[string]any{"sha": newSHA, "force": false}
     _, err := ghAPI(http.MethodPatch, "repos/"+repository+"/git/refs/heads/mmdb", payload)
@@ -942,8 +945,8 @@ func nextReleaseTag(releases []githubRelease) (string, error) {
     if !strings.HasPrefix(release.TagName, prefix) {
       continue
     }
-    var value int
-    if _, err := fmt.Sscanf(strings.TrimPrefix(release.TagName, prefix), "%d", &value); err == nil && value >= sequence {
+    value, err := strconv.Atoi(strings.TrimPrefix(release.TagName, prefix))
+    if err == nil && value >= sequence {
       sequence = value + 1
     }
   }
