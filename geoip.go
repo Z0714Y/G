@@ -332,6 +332,9 @@ func fetchText(uri string) ([]byte, error) {
 }
 
 func validateRanges(data []byte, family string) (int, error) {
+  if family != "ipv4" && family != "ipv6" {
+    return 0, fmt.Errorf("unsupported IP family %q", family)
+  }
   lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
   valid, invalid := 0, 0
   for _, line := range lines {
