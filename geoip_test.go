@@ -1,3 +1,4 @@
+// geoip_test.go tests IP range processing, MMDB validation, and Release versioning.
 package main
 
 import (
@@ -172,6 +173,58 @@ func TestAddMaxMindCN(t *testing.T) {
   }
   if set.Contains(netip.MustParseAddr("2.2.2.2")) {
     t.Error("US range was included in CN set")
+  }
+}
+
+func writeTestMMDB(t *testing.T, path, databaseType string, record mmdbtype.Map) {
+  t.Helper()
+  writer, err := mmdbwriter.New(mmdbwriter.Options{
+    DatabaseType:databaseType,
+    Description:map[string]string{"en":"test"},
+    Languages:[]string{"en"},
+    BuildEpoch:1700000000,
+    RecordSize:24,
+    IncludeReservedNetworks:true,
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/8")), record); err != nil {
+    t.Fatal(err)
+  }
+  file, err := os.Create(path)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if _, err := writer.WriteTo(file); err != nil {
+    file.Close()
+    t.Fatal(err)
+  }
+  if err := file.Close(); err != nil {
+    t.Fatal(err)
+  }
+}
+
+func TestValidateMMDBAcceptsValidASNDatabase(t *testing.T) {
+  path := filepath.Join(t.TempDir(), "asn.mmdb")
+  record := mmdbtype.Map{
+    "autonomous_system_number":mmdbtype.Uint32(64500),
+    "autonomous_system_organization":mmdbtype.String("Example ASN"),
+  }
+  writeTestMMDB(t, path, "GeoLite2-ASN", record)
+  if err := validateMMDB(path); err != nil {
+    t.Fatalf("valid ASN database rejected: %v", err)
+  }
+}
+
+func TestValidateMMDBRejectsASNRecordWithoutNumber(t *testing.T) {
+  path := filepath.Join(t.TempDir(), "asn.mmdb")
+  record := mmdbtype.Map{
+    "autonomous_system_organization":mmdbtype.String("Example ASN"),
+  }
+  writeTestMMDB(t, path, "GeoLite2-ASN", record)
+  if err := validateMMDB(path); err == nil {
+    t.Fatal("expected ASN database without an ASN number to be rejected")
   }
 }
 
