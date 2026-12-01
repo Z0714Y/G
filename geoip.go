@@ -1110,7 +1110,7 @@ type githubRelease struct {
 }
 
 // --- 数据库发布总流程：比对、恢复、提交与发布 ---
-// publish 只发布构建成功且内容发生变化的数据库，并协调 mmdb 分支与 Release 的内容。
+// publish 发布构建成功且内容发生变化或启用强制发布的数据库，并协调 mmdb 分支与 Release。
 func publish(result buildResult) error {
   repo := os.Getenv("GITHUB_REPOSITORY")
   if repo == "" || os.Getenv("GH_TOKEN") == "" {
