@@ -531,6 +531,42 @@ func TestParseReleaseTag(t *testing.T) {
 }
 
 
+func TestCNBuildRejectsDuplicateInputs(t *testing.T) {
+  tests := []struct {
+    name string
+    input []any
+    want string
+  }{
+    {
+      name: "CSV",
+      input: []any{
+        map[string]any{"database":"cn", "type":"maxmindCountryMMDB", "action":"use", "enabled":true, "args":map[string]any{"path":"Country.mmdb"}},
+        map[string]any{"database":"cn", "type":"maxmindGeoLite2CountryCSV", "action":"add", "enabled":true},
+        map[string]any{"database":"cn", "type":"maxmindGeoLite2CountryCSV", "action":"add", "enabled":true},
+      },
+      want: "duplicate CN CSV input",
+    },
+    {
+      name: "PRIVATE",
+      input: []any{
+        map[string]any{"database":"cn", "type":"maxmindCountryMMDB", "action":"use", "enabled":true, "args":map[string]any{"path":"Country.mmdb"}},
+        map[string]any{"database":"cn", "type":"private", "action":"add", "enabled":true},
+        map[string]any{"database":"cn", "type":"private", "action":"add", "enabled":true},
+      },
+      want: "duplicate PRIVATE input",
+    },
+  }
+  for _, test := range tests {
+    t.Run(test.name, func(t *testing.T) {
+      var sources []sourceResult
+      result := cnBuild(map[string]any{"input":test.input}, &sources)
+      if result.Error == "" || !strings.Contains(result.Error, test.want) {
+        t.Fatalf("error = %q, want %q", result.Error, test.want)
+      }
+    })
+  }
+}
+
 func TestValidateOutputConfigByDatabase(t *testing.T) {
   config := map[string]any{
     "output": []any{
