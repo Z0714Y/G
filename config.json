@@ -11,15 +11,6 @@
       }
     },
     {
-      "type": "cutter",
-      "action": "remove",
-      "args": {
-        "wantedList": [
-          "cn"
-        ]
-      }
-    },
-    {
       "type": "text",
       "action": "add",
       "args": {
@@ -101,7 +92,6 @@
       "args": {
         "outputDir": "./output",
         "outputName": "cn.mmdb",
-        "sourceMMDBURI": "./output/Country.mmdb",
         "wantedList": [
           "cn",
           "private"
