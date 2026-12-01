@@ -22,20 +22,6 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.TOKEN }}
 
-      - name: Checkout private MaxMind data
-        uses: actions/checkout@v7.0.1
-        with:
-          repository: Z0714Y/Y
-          ref: main
-          path: private
-          token: ${{ secrets.TOKEN }}
-          sparse-checkout: |
-            /Maxmind/ASN.mmdb
-            /Maxmind/Country.mmdb
-            /Maxmind/GeoLite2-Country-CSV.zip
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
       - name: Resolve latest stable Go
         id: go
         shell: bash
@@ -74,5 +60,6 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GO_VERSION: ${{ steps.go.outputs.version }}
           GH_TOKEN: ${{ secrets.TOKEN }}
+          TOKEN: ${{ secrets.TOKEN }}
           FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: go run .
