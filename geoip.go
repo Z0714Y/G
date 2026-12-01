@@ -697,7 +697,11 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   closeErr := file.Close()
   if writeErr != nil { os.Remove(temp); return writeErr }
   if closeErr != nil { os.Remove(temp); return closeErr }
-  return os.Rename(temp, out)
+  if err := os.Rename(temp, out); err != nil {
+    os.Remove(temp)
+    return err
+  }
+  return nil
 }
 
 func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
@@ -923,6 +927,9 @@ func extractCSVArchive(archivePath string) error {
     base := filepath.Base(file.Name)
     if _, ok := wanted[base]; !ok {
       continue
+    }
+    if wanted[base] {
+      return fmt.Errorf("duplicate %s in archive", base)
     }
     if file.UncompressedSize64 > 256<<20 {
       return fmt.Errorf("%s exceeds the 256 MiB limit", base)
