@@ -416,7 +416,7 @@ func TestNextReleaseTagDoesNotDoubleCountNewFormatTags(t *testing.T) {
 func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
   now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
   result := buildResult{
-    Trigger: "手动触发",
+    Trigger: "workflow_dispatch",
     CN: databaseResult{
       Success: true,
       SHA256: "cn-hash",
@@ -438,6 +438,8 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
     "2026.12.01.1111.1",
     "最终中国网段数",
     "Source A",
+    "地址类型 | 状态",
+    "| Source A | IPv4 | 成功 | 10 | 8 | 0 |",
   } {
     if !strings.Contains(report, want) {
       t.Errorf("report does not contain %q", want)
