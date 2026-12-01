@@ -1091,6 +1091,12 @@ func httpRetryDelay(resp *http.Response, attempt int) time.Duration {
       default:
         delay = time.Duration(seconds) * time.Second
       }
+    } else if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
+      if strings.HasPrefix(value, "-") {
+        delay = 0
+      } else {
+        delay = time.Minute
+      }
     } else if retryTime, err := http.ParseTime(value); err == nil {
       delay = time.Until(retryTime)
     }
