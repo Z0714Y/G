@@ -15,6 +15,7 @@ import (
   "os/exec"
   "path/filepath"
   "strings"
+  "sync"
   "time"
 
   "github.com/maxmind/mmdbwriter"
@@ -67,8 +68,17 @@ func run() error {
   }
 
   result := buildResult{Trigger: trigger}
-  result.CN = buildCN(&result.Sources)
-  result.ASN = buildASN()
+  var wg sync.WaitGroup
+  wg.Add(2)
+  go func() {
+    defer wg.Done()
+    result.CN = buildCN(&result.Sources)
+  }()
+  go func() {
+    defer wg.Done()
+    result.ASN = buildASN()
+  }()
+  wg.Wait()
 
   data, err := json.MarshalIndent(result, "", "  ")
   if err != nil {
@@ -120,11 +130,21 @@ func buildCN(sources *[]sourceResult) databaseResult {
   }
 
   validV4, validV6 := 0, 0
-  filtered := make([]any, 0, len(inputs))
   sourceDir := filepath.Join("output", "sources")
   if err := os.MkdirAll(sourceDir, 0755); err != nil {
     return fail(err)
   }
+
+  type fetchedSource struct {
+    body []byte
+    count int
+    err error
+  }
+  fetched := make([]fetchedSource, len(inputs))
+  reports := make([]sourceResult, len(inputs))
+  reportSet := make([]bool, len(inputs))
+  sem := make(chan struct{}, 4)
+  var sourceWG sync.WaitGroup
 
   for index, item := range inputs {
     entry, ok := item.(map[string]any)
@@ -132,15 +152,16 @@ func buildCN(sources *[]sourceResult) databaseResult {
       return fail(fmt.Errorf("config input %d is invalid", index))
     }
     if entry["type"] != "text" {
-      filtered = append(filtered, item)
       continue
     }
 
     args, ok := entry["args"].(map[string]any)
     if !ok {
-      *sources = append(*sources, sourceResult{Name: fmt.Sprintf("source-%d", index+1), Status: "failed", Error: "missing args"})
+      reports[index] = sourceResult{Name: fmt.Sprintf("source-%d", index+1), Status: "failed", Error: "missing args"}
+      reportSet[index] = true
       continue
     }
+
     uri, _ := args["uri"].(string)
     name, _ := args["mark"].(string)
     family, _ := args["onlyIPType"].(string)
@@ -148,25 +169,59 @@ func buildCN(sources *[]sourceResult) databaseResult {
       name = uri
     }
 
-    body, err := fetchText(uri)
-    if err != nil {
-      *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "skipped", Error: err.Error()})
+    sourceWG.Add(1)
+    go func(index int, uri, family string) {
+      defer sourceWG.Done()
+      sem <- struct{}{}
+      defer func() { <-sem }()
+      body, err := fetchText(uri)
+      if err != nil {
+        fetched[index].err = err
+        return
+      }
+      count, err := validateRanges(body, family)
+      fetched[index] = fetchedSource{body: body, count: count, err: err}
+    }(index, uri, family)
+  }
+  sourceWG.Wait()
+
+  filtered := make([]any, 0, len(inputs))
+  for index, item := range inputs {
+    entry := item.(map[string]any)
+    if entry["type"] != "text" {
+      filtered = append(filtered, item)
       continue
     }
-    count, err := validateRanges(body, family)
-    if err != nil {
-      *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "skipped", Error: err.Error()})
+
+    args, ok := entry["args"].(map[string]any)
+    if !ok {
+      if reportSet[index] {
+        *sources = append(*sources, reports[index])
+      }
+      continue
+    }
+
+    name, _ := args["mark"].(string)
+    uri, _ := args["uri"].(string)
+    family, _ := args["onlyIPType"].(string)
+    if name == "" {
+      name = uri
+    }
+
+    result := fetched[index]
+    if result.err != nil {
+      *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "skipped", Error: result.err.Error()})
       continue
     }
 
     localPath := filepath.Join(sourceDir, fmt.Sprintf("%02d.txt", index+1))
-    if err := os.WriteFile(localPath, body, 0644); err != nil {
+    if err := os.WriteFile(localPath, result.body, 0644); err != nil {
       *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "skipped", Error: err.Error()})
       continue
     }
     args["uri"] = "./" + filepath.ToSlash(localPath)
     filtered = append(filtered, entry)
-    *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "success", Count: count})
+    *sources = append(*sources, sourceResult{Name: name, Family: family, Status: "success", Count: result.count})
     if family == "ipv4" {
       validV4++
     } else if family == "ipv6" {
