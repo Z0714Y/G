@@ -329,6 +329,8 @@ jobs:
               published_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$candidate\" and .draft == false) | .id" | head -n1)"
               [ -z "$published_id" ] || continue
               release_info="$(gh api "repos/$GITHUB_REPOSITORY/releases/$candidate_id")"
+              published_match="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"$candidate\" and .draft == false) | .id" | head -n1)"
+              [ -z "$published_match" ] || continue
               actual_assets="$(printf '%s' "$release_info" | jq -r '[.assets[].name] | sort | join(",")')"
               [ "$actual_assets" = "$expected_assets" ] || continue
 
@@ -366,7 +368,7 @@ jobs:
               fi
 
               gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
-              release_id="$(gh release view "$tag" --json databaseId --jq .databaseId)"
+              release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"$tag\" and .draft == true) | .id" | head -n1)"
             fi
 
             if [ -z "$release_id" ]; then
