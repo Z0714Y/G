@@ -1317,7 +1317,7 @@ func writeToolchainSummary(report string) error {
     "github.com/oschwald/maxminddb-golang/v2",
     "go4.org/netipx",
   } {
-    fmt.Fprintf(file, "- %s: %s\\n", module, moduleVersion(module))
+    fmt.Fprintf(file, "- %s: %s\n", module, moduleVersion(module))
   }
   fmt.Fprintln(file, report)
   return nil
