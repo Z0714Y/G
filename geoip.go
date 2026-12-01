@@ -56,6 +56,7 @@ func main() {
 }
 
 func run() error {
+  // Build and validate CN and ASN databases independently.
   if err := os.MkdirAll("output", 0755); err != nil {
     return err
   }
