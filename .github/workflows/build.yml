@@ -196,7 +196,7 @@ jobs:
             echo "No database passed validation; publication skipped."
             echo "## Publication" >> "$GITHUB_STEP_SUMMARY"
             echo "No database passed validation." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit 1
           fi
 
           work="$(mktemp -d)"
@@ -379,7 +379,7 @@ jobs:
             fi
           fi
 
-                    if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
+          if [ "$branch_changed" = "true" ] || [ "$force" = "true" ]; then
             if [ "$branch_exists" = "true" ]; then
               ref_payload="$(jq -n --arg sha "$commit_sha" '{sha:$sha,force:false}')"
               printf '%s' "$ref_payload" | gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/mmdb" --input - >/dev/null
