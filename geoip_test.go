@@ -531,6 +531,55 @@ func TestParseReleaseTag(t *testing.T) {
 }
 
 
+func TestCNBuildContinuesWhenCSVSourceFails(t *testing.T) {
+  dir := t.TempDir()
+  t.Chdir(dir)
+  countryPath := filepath.Join(dir, "Country.mmdb")
+  writeTestMMDB(t, countryPath, "GeoLite2-Country", mmdbtype.Map{
+    "country":mmdbtype.Map{"iso_code":mmdbtype.String("CN")},
+  })
+
+  server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    switch r.URL.Path {
+    case "/ipv4":
+      _, _ = w.Write([]byte("1.0.0.0/8\n"))
+    case "/ipv6":
+      _, _ = w.Write([]byte("2001:db8::/32\n"))
+    default:
+      http.NotFound(w, r)
+    }
+  }))
+  defer server.Close()
+  oldClient := client
+  client = server.Client()
+  defer func() { client = oldClient }()
+
+  config := map[string]any{
+    "input":[]any{
+      map[string]any{"database":"cn", "type":"maxmindCountryMMDB", "action":"use", "enabled":true, "args":map[string]any{"path":countryPath}},
+      map[string]any{"database":"cn", "type":"maxmindGeoLite2CountryCSV", "action":"add", "enabled":true, "args":map[string]any{"archive":"missing.zip"}},
+      map[string]any{"database":"cn", "type":"text", "action":"add", "enabled":true, "args":map[string]any{"mark":"IPv4 source", "uri":server.URL+"/ipv4", "onlyIPType":"ipv4"}},
+      map[string]any{"database":"cn", "type":"text", "action":"add", "enabled":true, "args":map[string]any{"mark":"IPv6 source", "uri":server.URL+"/ipv6", "onlyIPType":"ipv6"}},
+    },
+    "output":[]any{
+      map[string]any{"database":"cn", "type":"maxmindMMDB", "action":"output", "args":map[string]any{"outputDir":"./output", "outputName":"cn.mmdb"}},
+      map[string]any{"database":"asn", "type":"maxmindMMDB", "action":"output", "args":map[string]any{"outputDir":"./output", "outputName":"asn.mmdb"}},
+    },
+  }
+
+  var sources []sourceResult
+  result := cnBuild(config, &sources)
+  if !result.Success {
+    t.Fatalf("CN build failed despite valid text sources: %s", result.Error)
+  }
+  if len(sources) != 4 || sources[0].Status != "skipped" || sources[1].Status != "skipped" {
+    t.Fatalf("source results = %+v, want CSV skipped and text sources processed", sources)
+  }
+  if sources[2].Status != "success" || sources[3].Status != "success" {
+    t.Fatalf("text sources were not processed: %+v", sources)
+  }
+}
+
 func TestCNBuildRejectsDuplicateInputs(t *testing.T) {
   tests := []struct {
     name string
