@@ -31,6 +31,6 @@ The private checkout uses the `TOKEN` repository secret. No MaxMind database is 
 
 - `config.json`: CN input sources and conversion settings.
 - `geoip.go`: source validation, native CN MMDB conversion, ASN validation, publication, and build reporting.
-- `mergeMaxMindCN`: enables or disables MaxMind CSV CN ranges. Duplicate and overlapping CN ranges are merged; private ranges retain priority.
-- `go.mod` and `go.sum`: tracked Go tool dependencies.
+- `config.json` → `mergeMaxMindCN`: `true` merges CN ranges from MaxMind CSV and all configured text sources; `false` uses only text sources. The default is `true`. Duplicate and overlapping CN ranges are merged, with private ranges taking priority.
+- `go.mod` and `go.sum`: Go module dependencies.
 - `.github/workflows/build.yml`: triggers, private checkout, and Go environment.
