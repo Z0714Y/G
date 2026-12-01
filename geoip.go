@@ -192,11 +192,21 @@ func buildCN(sources *[]sourceResult) databaseResult {
     enabled, ok := entry["enabled"].(bool)
     if !ok { return fail(fmt.Errorf("config input %d: enabled must be a boolean", i)) }
     if !enabled {
-      if entry["type"] == "text" {
-        args, _ := entry["args"].(map[string]any)
+      args, _ := entry["args"].(map[string]any)
+      switch entry["type"] {
+      case "text":
         name, _ := args["mark"].(string)
         family, _ := args["onlyIPType"].(string)
         *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"disabled"})
+      case "maxmindGeoLite2CountryCSV":
+        *sources = append(*sources,
+          sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4", Status:"disabled"},
+          sourceResult{Name:"MaxMind GeoLite2", Family:"ipv6", Status:"disabled"},
+        )
+      case "private":
+        *sources = append(*sources, sourceResult{Name:"PRIVATE", Family:"all", Status:"disabled"})
+      default:
+        return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
       }
       continue
     }
