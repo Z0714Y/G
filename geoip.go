@@ -380,8 +380,8 @@ func fetchText(uri string) ([]byte, error) {
   return nil, lastErr
 }
 
+// validateRanges rejects malformed or mismatched address families.
 func validateRanges(data []byte, family string) (int, error) {
-  // Reject malformed or mismatched address families before conversion.
   if family != "ipv4" && family != "ipv6" {
     return 0, fmt.Errorf("unsupported IP family %q", family)
   }
