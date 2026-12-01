@@ -1127,11 +1127,10 @@ func updateActionReferences(report *strings.Builder) error {
       return err
     }
     expression := regexp.MustCompile("(uses:[[:space:]]+" + regexp.QuoteMeta(repository) + ")@[^[:space:]]+")
-    next := expression.ReplaceAllString(updated, "${1}@"+tag)
-    if next == updated {
-      return fmt.Errorf("could not update %s reference", repository)
+    if !expression.MatchString(updated) {
+      return fmt.Errorf("could not find %s reference", repository)
     }
-    updated = next
+    updated = expression.ReplaceAllString(updated, "${1}@"+tag)
     fmt.Fprintf(report, "- %s: %s\n", repository, tag)
   }
   return os.WriteFile(path, []byte(updated), 0644)
