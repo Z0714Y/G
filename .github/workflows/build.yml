@@ -1,11 +1,6 @@
 name: build.yml
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - geoip.go
   schedule:
     - cron: "0 21 * * *"
   workflow_dispatch:
@@ -189,7 +184,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TOKEN }}
           TOKEN: ${{ secrets.TOKEN }}
-          FORCE_PUBLISH: ${{ github.event_name != 'schedule' && 'true' || 'false' }}
+          FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: |
           set -euo pipefail
           result="output/build.json"
@@ -406,10 +401,6 @@ jobs:
           if [ "$asn_ok" = "true" ] && { [ "$force" = "true" ] || [ "$asn_changed" = "true" ]; }; then
             curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/$GITHUB_REPOSITORY@mmdb/asn.mmdb" || cdn_status=1
           fi
-
-          for draft_id in 464386826 464389885 464391157 464392678 464399299; do
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$draft_id" >/dev/null 2>&1 || true
-          done
 
           if [ "$cdn_status" -eq 0 ]; then
             echo "- jsDelivr purge: success" >> "$GITHUB_STEP_SUMMARY"
