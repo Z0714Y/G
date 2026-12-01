@@ -95,7 +95,7 @@ type buildResult struct {
 const maxSourceBytes = 64 * 1024 * 1024
 const maxPrivateSourceBytes = 256 * 1024 * 1024
 const maxDatabaseBytes = 512 * 1024 * 1024
-const maxHTTPRetries = 3
+const maxHTTPAttempts = 3
 const maxSourceWorkers = 4
 
 var (
@@ -1032,7 +1032,7 @@ func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, 
   }
 
   var lastErr error
-  for attempt := 1; attempt <= maxHTTPRetries; attempt++ {
+  for attempt := 1; attempt <= maxHTTPAttempts; attempt++ {
     req, err := http.NewRequest(http.MethodGet, uri, nil)
     if err != nil {
       return nil, 0, err
@@ -1084,14 +1084,14 @@ func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, 
           return body, resp.StatusCode, nil
         }
         lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-        if attempt < maxHTTPRetries {
+        if attempt < maxHTTPAttempts {
           time.Sleep(httpRetryDelay(resp, attempt))
           continue
         }
       }
     }
 
-    if attempt < maxHTTPRetries {
+    if attempt < maxHTTPAttempts {
       time.Sleep(time.Duration(attempt*2) * time.Second)
     }
   }
