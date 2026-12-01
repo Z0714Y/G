@@ -10,7 +10,7 @@ Automatically builds and publishes two MaxMind databases:
 The workflow runs daily at 05:00 China Standard Time and can also be started manually.
 
 - Scheduled runs publish changed databases only.
-- Manual runs force publication of every database that builds and passes validation.
+- Manual runs force publication of every database that builds and passes validation.\n- Manual runs can set `test_only: true` to run dependency updates and unit tests without building or publishing databases.
 - A failed database never replaces its previous valid version.
 - Successful databases are published to the `mmdb` branch and GitHub Releases.
 - Historical Releases are retained.
