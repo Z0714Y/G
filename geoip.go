@@ -977,7 +977,7 @@ func sumOut(result buildResult) {
     fmt.Fprintf(file, "| Merged 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(file, "| 特殊网段数量 written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(file, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-    fmt.Fprintf(file, "\n最终 cn.mmdb 大小：%d 字节（%.1f KiB）\n", stats.FileSize, float64(stats.FileSize)/1024)
+    fmt.Fprintf(file, "\n最终 cn.mmdb 大小：%d 字节（%.1f KiB）\n", result.CN.Size, float64(result.CN.Size)/1024)
   }
   fmt.Fprintln(file, "\n### 数据来源明细")
   fmt.Fprintln(file, "| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 来源内重复 | 跨来源重复 | 重叠网段 | 无效条目 |")
@@ -1181,13 +1181,13 @@ func publish(result buildResult) error {
     curr[name] = data
   }
 
-  rels, err := rels(repo)
+  releaseList, err := rels(repo)
   if err != nil {
     return err
   }
 
   recovered := 0
-  for _, rel := range rels {
+  for _, rel := range releaseList {
     if !rel.Draft || !relMatch(rel, published) {
       continue
     }
@@ -1201,11 +1201,11 @@ func publish(result buildResult) error {
   var pendingRelease githubRelease
   hasPendingRelease := false
   if len(releaseFiles) > 0 {
-    pendingRelease, hasPendingRelease = findDraft(rels, releaseFiles, built)
+    pendingRelease, hasPendingRelease = findDraft(releaseList, releaseFiles, built)
     if hasPendingRelease {
       releaseTag = pendingRelease.TagName
     } else {
-      releaseTag, err = nextTag(rels)
+      releaseTag, err = nextTag(releaseList)
       if err != nil {
         return err
       }
@@ -1218,11 +1218,11 @@ func publish(result buildResult) error {
       if _, err := ghCmd(args...); err != nil {
         return err
       }
-      rels, err = rels(repo)
+      releaseList, err = rels(repo)
       if err != nil {
         return err
       }
-      pendingRelease, hasPendingRelease = findRel(rels, releaseTag, true)
+      pendingRelease, hasPendingRelease = findRel(releaseList, releaseTag, true)
       if !hasPendingRelease {
         return fmt.Errorf("draft Release %s was not found after creation", releaseTag)
       }
