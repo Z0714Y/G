@@ -205,9 +205,6 @@ func buildCN(sources *[]sourceResult) databaseResult {
     if fetched[i].err == nil {
       _, fetched[i].err = validateRanges(fetched[i].body, family)
     }
-    if fetched[i].err == nil {
-      _, fetched[i].err = addTextRanges(builder, fetched[i].body, family)
-    }
     if fetched[i].err != nil {
       *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[i].err.Error()})
       continue
@@ -216,7 +213,11 @@ func buildCN(sources *[]sourceResult) databaseResult {
       *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:err.Error()})
       continue
     }
-    count, _ := validateRanges(fetched[i].body, family)
+    count, err := addTextRanges(builder, fetched[i].body, family)
+    if err != nil {
+      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:err.Error()})
+      continue
+    }
     *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:count})
     if family == "ipv4" { valid4++ } else if family == "ipv6" { valid6++ }
   }
@@ -1297,9 +1298,14 @@ func writeToolchainSummary(report string) error {
   defer file.Close()
   fmt.Fprintln(file, "## Toolchain")
   fmt.Fprintf(file, "- Go: %s\n", strings.TrimSpace(runtimeVersion()))
-  fmt.Fprintf(file, "- geoip: %s\n", moduleVersion("github.com/Loyalsoldier/geoip"))
-  fmt.Fprintf(file, "- mmdbverify: %s\n", moduleVersion("github.com/maxmind/mmdbverify"))
-  fmt.Fprintf(file, "- mmdbwriter: %s\n", moduleVersion("github.com/maxmind/mmdbwriter"))
+  for _, module := range []string{
+    "github.com/maxmind/mmdbwriter",
+    "github.com/oschwald/geoip2-golang/v2",
+    "github.com/oschwald/maxminddb-golang/v2",
+    "go4.org/netipx",
+  } {
+    fmt.Fprintf(file, "- %s: %s\\n", module, moduleVersion(module))
+  }
   fmt.Fprintln(file, report)
   return nil
 }
