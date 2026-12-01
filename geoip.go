@@ -113,7 +113,7 @@ func run() error {
     return err
   }
   if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GEODB_SKIP_TOOLCHAIN") != "true" {
-    if err := toolUp(); err != nil {
+    if err := updateToolchain(); err != nil {
       return err
     }
     if err := runCmd("go", "build", "-o", "output/geodb-runner", "."); err != nil {
@@ -153,7 +153,7 @@ func run() error {
     return err
   }
 
-  sumOut(result)
+  writeJobSummary(result)
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
 
   if !result.CN.Success && !result.ASN.Success {
@@ -174,7 +174,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error(), Stats:stats} }
   privDir := filepath.Join("private", "Maxmind")
   cnDB := filepath.Join(privDir, "Country.mmdb")
-  if err := chkFile(cnDB); err != nil { return fail(err) }
+  if err := checkFile(cnDB); err != nil { return fail(err) }
 
   data, err := os.ReadFile("config.json")
   if err != nil { return fail(err) }
@@ -235,11 +235,11 @@ func cnBuild(sources *[]sourceResult) databaseResult {
     return fail(errors.New("config.json has no enabled CN data sources"))
   }
   if hasCSV {
-    if err := extCSV(filepath.Join(privDir, "GeoLite2-Country-CSV.zip")); err != nil {
+    if err := extractCSVArchive(filepath.Join(privDir, "GeoLite2-Country-CSV.zip")); err != nil {
       return fail(fmt.Errorf("Country CSV: %w", err))
     }
   }
-  output, err := outCfg(config)
+  output, err := validateOutputConfig(config)
   if err != nil { return fail(err) }
 
   bld := new(netipx.IPSetBuilder)
@@ -279,7 +279,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
       defer wg.Done()
       sem <- struct{}{}
       defer func(){ <-sem }()
-      fetched[i].body, fetched[i].err = getTxt(uri)
+      fetched[i].body, fetched[i].err = fetchTextSource(uri)
     }(i, uri)
   }
   wg.Wait()
@@ -294,7 +294,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
       *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[i].err.Error()})
       continue
     }
-    parsed, err := txtIP(bld, fetched[i].body, family)
+    parsed, err := parseTextIPRanges(bld, fetched[i].body, family)
     if err == nil {
       prev := prior4
       if family == "ipv6" { prev = prior6 }
@@ -336,15 +336,15 @@ func cnBuild(sources *[]sourceResult) databaseResult {
   if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   info, err := os.Stat(out)
   if err != nil { return fail(err) }
-  hash, err := fileSum(out)
+  hash, err := sha256File(out)
   if err != nil { return fail(err) }
   return databaseResult{Success:true, Path:out, SHA256:hash, Stats:stats, Size:info.Size()}
 }
 
 type countryOutput struct { OutputDir, OutputName string }
 
-// outCfg 校验输出配置，确保结果只能写入预期的 output/cn.mmdb。
-func outCfg(config map[string]any) (countryOutput, error) {
+// validateOutputConfig 校验输出配置，确保结果只能写入预期的 output/cn.mmdb。
+func validateOutputConfig(config map[string]any) (countryOutput, error) {
   outputs, ok := config["output"].([]any)
   if !ok || len(outputs) != 1 { return countryOutput{}, errors.New("config.json: exactly one output is required") }
   entry, ok := outputs[0].(map[string]any)
@@ -418,8 +418,8 @@ func parseMaxMindBlocksCSV(path, family string, countries map[string]string, bld
   return count, nil
 }
 
-// txtIP 解析单个文本源，并统计无效项、重复项及规范化后的网段。
-func txtIP(bld *netipx.IPSetBuilder, data []byte, family string) (rangeStats, error) {
+// parseTextIPRanges 解析单个文本源，并统计无效项、重复项及规范化后的网段。
+func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (rangeStats, error) {
   if family != "ipv4" && family != "ipv6" {
     return rangeStats{}, fmt.Errorf("unsupported IP family %q", family)
   }
@@ -728,10 +728,10 @@ func validateASNDatabase(path string) error {
 func asnBuild() databaseResult {
   source := filepath.Join("private", "Maxmind", "ASN.mmdb")
   target := filepath.Join("output", "asn.mmdb")
-  if err := chkFile(source); err != nil {
+  if err := checkFile(source); err != nil {
     return databaseResult{Error: fmt.Sprintf("ASN.mmdb: %v", err)}
   }
-  if err := cpFile(source, target); err != nil {
+  if err := copyFile(source, target); err != nil {
     return databaseResult{Error: err.Error()}
   }
   if err := validateASNDatabase(target); err != nil {
@@ -741,7 +741,7 @@ func asnBuild() databaseResult {
   if err != nil {
     return databaseResult{Error: err.Error()}
   }
-  hash, err := fileSum(target)
+  hash, err := sha256File(target)
   if err != nil {
     return databaseResult{Error: err.Error()}
   }
@@ -749,8 +749,8 @@ func asnBuild() databaseResult {
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
-// extCSV 从下载的压缩包中安全提取构建所需的 GeoLite2 CSV 文件。
-func extCSV(archivePath string) error {
+// extractCSVArchive 从下载的压缩包中安全提取构建所需的 GeoLite2 CSV 文件。
+func extractCSVArchive(archivePath string) error {
   archive, err := zip.OpenReader(archivePath)
   if err != nil {
     return err
@@ -812,8 +812,8 @@ func extCSV(archivePath string) error {
 }
 
 // --- 远程文本源下载与重试 ---
-// getTxt 下载文本数据源，限制响应体大小并在失败时重试；非成功 HTTP 响应不作为有效数据。
-func getTxt(uri string) ([]byte, error) {
+// fetchTextSource 下载文本数据源，限制响应体大小并在失败时重试；非成功 HTTP 响应不作为有效数据。
+func fetchTextSource(uri string) ([]byte, error) {
   if !strings.HasPrefix(uri, "https://") {
     return nil, errors.New("source URL must use HTTPS")
   }
@@ -871,7 +871,7 @@ func getTxt(uri string) ([]byte, error) {
 }
 
 // --- 通用文件操作与完整性辅助函数 ---
-func chkFile(path string) error {
+func checkFile(path string) error {
   info, err := os.Stat(path)
   if err != nil {
     return err
@@ -882,7 +882,7 @@ func chkFile(path string) error {
   return nil
 }
 
-func cpFile(source, target string) error {
+func copyFile(source, target string) error {
   input, err := os.Open(source)
   if err != nil {
     return err
@@ -903,7 +903,7 @@ func cpFile(source, target string) error {
   return closeErr
 }
 
-func fileSum(path string) (string, error) {
+func sha256File(path string) (string, error) {
   file, err := os.Open(path)
   if err != nil {
     return "", err
@@ -917,7 +917,7 @@ func fileSum(path string) (string, error) {
 }
 
 // --- 构建结果摘要输出 ---
-func sumOut(result buildResult) {
+func writeJobSummary(result buildResult) {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
   if path == "" {
     return
@@ -935,8 +935,8 @@ func sumOut(result buildResult) {
     status = "Partial Success"
   }
   fmt.Fprintf(file, "## GeoDB build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
-  dbSum(file, "cn.mmdb", result.CN)
-  dbSum(file, "asn.mmdb", result.ASN)
+  writeDatabaseSummary(file, "cn.mmdb", result.CN)
+  writeDatabaseSummary(file, "asn.mmdb", result.ASN)
   successful, skipped, disabled := 0, 0, 0
   for _, source := range result.Sources {
     switch source.Status {
@@ -1002,8 +1002,8 @@ func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string
   }
 
   fmt.Fprintln(&report, "\n## 数据库结果")
-  dbReport(&report, "cn.mmdb", result.CN)
-  dbReport(&report, "asn.mmdb", result.ASN)
+  writeDatabaseReport(&report, "cn.mmdb", result.CN)
+  writeDatabaseReport(&report, "asn.mmdb", result.ASN)
   if len(updatedFiles) > 0 {
     fmt.Fprintf(&report, "\n- 本次更新：%s\n", strings.Join(updatedFiles, ", "))
   } else {
@@ -1063,7 +1063,7 @@ func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string
   return report.String()
 }
 
-func dbReport(report *strings.Builder, name string, result databaseResult) {
+func writeDatabaseReport(report *strings.Builder, name string, result databaseResult) {
   status := "失败"
   if result.Success {
     status = "成功"
@@ -1081,7 +1081,7 @@ func dbReport(report *strings.Builder, name string, result databaseResult) {
   fmt.Fprintln(report)
 }
 
-func dbSum(file *os.File, name string, result databaseResult) {
+func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
   status := "Failed"
   if result.Success {
     status = "Success"
@@ -1131,14 +1131,14 @@ func publish(result buildResult) error {
   oldHashes := make(map[string]string, 2)
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-      data, found, err := getDB(repo, branchSHA, name)
+      data, found, err := downloadDatabase(repo, branchSHA, name)
       if err != nil {
         return err
       }
       if found {
         published[name] = data
         curr[name] = data
-        oldHashes[name] = sumByte(data)
+        oldHashes[name] = sha256Bytes(data)
       }
     }
   }
@@ -1159,7 +1159,7 @@ func publish(result buildResult) error {
     if err != nil {
       return err
     }
-    if sumByte(data) != item.SHA256 {
+    if sha256Bytes(data) != item.SHA256 {
       return fmt.Errorf("%s changed after validation", name)
     }
     if force || item.SHA256 != oldHashes[name] {
@@ -1176,10 +1176,10 @@ func publish(result buildResult) error {
 
   recovered := 0
   for _, rel := range releaseList {
-    if !rel.Draft || !relMatch(rel, published) {
+    if !rel.Draft || !releaseAssetsMatch(rel, published) {
       continue
     }
-    if err := pubRel(repo, rel.ID); err != nil {
+    if err := publishRelease(repo, rel.ID); err != nil {
       return err
     }
     recovered++
@@ -1189,7 +1189,7 @@ func publish(result buildResult) error {
   var pendingRelease githubRelease
   hasPendingRelease := false
   if len(releaseFiles) > 0 {
-    pendingRelease, hasPendingRelease = findDraft(releaseList, releaseFiles, built)
+    pendingRelease, hasPendingRelease = findMatchingDraftRelease(releaseList, releaseFiles, built)
     if hasPendingRelease {
       releaseTag = pendingRelease.TagName
     } else {
@@ -1197,20 +1197,20 @@ func publish(result buildResult) error {
       if err != nil {
         return err
       }
-      notes := relNote(result, releaseFiles)
+      notes := buildReleaseNotes(result, releaseFiles)
       args := []string{"release", "create", releaseTag}
       for _, name := range releaseFiles {
         args = append(args, filepath.Join("output", name))
       }
       args = append(args, "--draft", "--title", releaseTag, "--notes", notes)
-      if _, err := ghCmd(args...); err != nil {
+      if _, err := runGitHubCLI(args...); err != nil {
         return err
       }
       releaseList, err = fetchReleases(repo)
       if err != nil {
         return err
       }
-      pendingRelease, hasPendingRelease = findRel(releaseList, releaseTag, true)
+      pendingRelease, hasPendingRelease = findRelease(releaseList, releaseTag, true)
       if !hasPendingRelease {
         return fmt.Errorf("draft Release %s was not found after creation", releaseTag)
       }
@@ -1221,17 +1221,17 @@ func publish(result buildResult) error {
   shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
     report := mkReport(result, repo, releaseTag, releaseFiles, time.Now())
-    commitSHA, err := mkCommit(repo, branchSHA, branchExists, curr, []byte(report))
+    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr, []byte(report))
     if err != nil {
       return err
     }
-    if err := pushDB(repo, branchExists, commitSHA); err != nil {
+    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil {
       return err
     }
   }
 
   if hasPendingRelease {
-    if err := pubRel(repo, pendingRelease.ID); err != nil {
+    if err := publishRelease(repo, pendingRelease.ID); err != nil {
       return err
     }
   }
@@ -1289,7 +1289,7 @@ func publish(result buildResult) error {
 
 // --- mmdb 分支读取与数据库文件获取 ---
 func branchSHA(repo string) (string, bool, error) {
-  output, err := ghCmd("api", "repos/"+repo+"/git/ref/heads/mmdb")
+  output, err := runGitHubCLI("api", "repos/"+repo+"/git/ref/heads/mmdb")
   if err != nil {
     if strings.Contains(string(output), "Not Found") || strings.Contains(string(output), "404") {
       return "", false, nil
@@ -1310,7 +1310,7 @@ func branchSHA(repo string) (string, bool, error) {
   return ref.Object.SHA, true, nil
 }
 
-func getDB(repo, branchSHA, name string) ([]byte, bool, error) {
+func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
   url := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
   req, err := http.NewRequest(http.MethodGet, url, nil)
   if err != nil {
@@ -1337,8 +1337,8 @@ func getDB(repo, branchSHA, name string) ([]byte, bool, error) {
   return data, true, nil
 }
 
-// mkCommit 依次创建 Git Blob、Tree 和 Commit，将本次选中的数据库及构建报告写入提交。
-func mkCommit(repo, parent string, branchExists bool, databases map[string][]byte, report []byte) (string, error) {
+// createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit，将本次选中的数据库及构建报告写入提交。
+func createDatabaseCommit(repo, parent string, branchExists bool, databases map[string][]byte, report []byte) (string, error) {
   type treeEntry struct {
     Path string `json:"path"`
     Mode string `json:"mode"`
@@ -1351,7 +1351,7 @@ func mkCommit(repo, parent string, branchExists bool, databases map[string][]byt
       "content": base64.StdEncoding.EncodeToString(data),
       "encoding": "base64",
     }
-    output, err := apiReq(http.MethodPost, "repos/"+repo+"/git/blobs", payload)
+    output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/blobs", payload)
     if err != nil {
       return err
     }
@@ -1382,7 +1382,7 @@ func mkCommit(repo, parent string, branchExists bool, databases map[string][]byt
     return "", err
   }
 
-  treeOutput, err := apiReq(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree": entries})
+  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree": entries})
   if err != nil {
     return "", err
   }
@@ -1405,7 +1405,7 @@ func mkCommit(repo, parent string, branchExists bool, databases map[string][]byt
   } else {
     payload["parents"] = []string{}
   }
-  commitOutput, err := apiReq(http.MethodPost, "repos/"+repo+"/git/commits", payload)
+  commitOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/commits", payload)
   if err != nil {
     return "", err
   }
@@ -1421,20 +1421,20 @@ func mkCommit(repo, parent string, branchExists bool, databases map[string][]byt
   return commit.SHA, nil
 }
 
-func pushDB(repo string, exists bool, newSHA string) error {
+func pushDatabaseBranch(repo string, exists bool, newSHA string) error {
   if exists {
     payload := map[string]any{"sha": newSHA, "force": false}
-    _, err := apiReq(http.MethodPatch, "repos/"+repo+"/git/refs/heads/mmdb", payload)
+    _, err := githubAPIRequest(http.MethodPatch, "repos/"+repo+"/git/refs/heads/mmdb", payload)
     return err
   }
   payload := map[string]string{"ref": "refs/heads/mmdb", "sha": newSHA}
-  _, err := apiReq(http.MethodPost, "repos/"+repo+"/git/refs", payload)
+  _, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/refs", payload)
   return err
 }
 
 // --- Release 查询与版本标签管理 ---
 func fetchReleases(repo string) ([]githubRelease, error) {
-  output, err := ghCmd("api", "--paginate", "--slurp", "repos/"+repo+"/releases?per_page=100")
+  output, err := runGitHubCLI("api", "--paginate", "--slurp", "repos/"+repo+"/releases?per_page=100")
   if err != nil {
     return nil, err
   }
@@ -1522,7 +1522,7 @@ func parseReleaseTag(tag string) (string, int, int, bool) {
   return date, cumulative, daily, true
 }
 
-func relNote(result buildResult, files []string) string {
+func buildReleaseNotes(result buildResult, files []string) string {
   now := time.Now().In(time.FixedZone("CST", 8*60*60))
   notes := fmt.Sprintf("Build time: %s CST\nTrigger: %s\n", now.Format("2006-01-02 15:04:05"), result.Trigger)
   for _, name := range files {
@@ -1535,8 +1535,8 @@ func relNote(result buildResult, files []string) string {
   return notes
 }
 
-func findRel(fetchReleases []githubRelease, tag string, draft bool) (githubRelease, bool) {
-  for _, rel := range fetchReleases {
+func findRelease(releases []githubRelease, tag string, draft bool) (githubRelease, bool) {
+  for _, rel := range releases {
     if rel.TagName == tag && rel.Draft == draft {
       return rel, true
     }
@@ -1544,7 +1544,7 @@ func findRel(fetchReleases []githubRelease, tag string, draft bool) (githubRelea
   return githubRelease{}, false
 }
 
-func findDraft(fetchReleases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
+func findMatchingDraftRelease(releases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
   for _, rel := range fetchReleases {
     if !rel.Draft || len(rel.Assets) != len(files) {
       continue
@@ -1566,13 +1566,13 @@ func findDraft(fetchReleases []githubRelease, files []string, built map[string]d
   return githubRelease{}, false
 }
 
-func relMatch(rel githubRelease, databases map[string][]byte) bool {
+func releaseAssetsMatch(rel githubRelease, databases map[string][]byte) bool {
   if len(rel.Assets) == 0 || len(rel.Assets) > 2 {
     return false
   }
   for _, asset := range rel.Assets {
     data, ok := databases[asset.Name]
-    if !ok || asset.Digest != "sha256:"+sumByte(data) {
+    if !ok || asset.Digest != "sha256:"+sha256Bytes(data) {
       return false
     }
   }
@@ -1580,25 +1580,25 @@ func relMatch(rel githubRelease, databases map[string][]byte) bool {
 }
 
 // --- Release 草稿发布与 GitHub API 请求 ---
-func pubRel(repo string, id int64) error {
-  _, err := apiReq(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repo, id), map[string]bool{"draft": false})
+func publishRelease(repo string, id int64) error {
+  _, err := githubAPIRequest(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repo, id), map[string]bool{"draft": false})
   return err
 }
 
-func apiReq(method, endpoint string, payload any) ([]byte, error) {
+func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
   args := []string{"api", "--method", method, endpoint, "--input", "-"}
   data, err := json.Marshal(payload)
   if err != nil {
     return nil, err
   }
-  return ghIn(data, args...)
+  return runGitHubCLIWithInput(data, args...)
 }
 
-func ghCmd(args ...string) ([]byte, error) {
-  return ghIn(nil, args...)
+func runGitHubCLI(args ...string) ([]byte, error) {
+  return runGitHubCLIWithInput(nil, args...)
 }
 
-func ghIn(input []byte, args ...string) ([]byte, error) {
+func runGitHubCLIWithInput(input []byte, args ...string) ([]byte, error) {
   cmd := exec.Command("gh", args...)
   if input != nil {
     cmd.Stdin = bytes.NewReader(input)
@@ -1611,7 +1611,7 @@ func ghIn(input []byte, args ...string) ([]byte, error) {
 }
 
 // --- GitHub 命令封装与数据哈希 ---
-func sumByte(data []byte) string {
+func sha256Bytes(data []byte) string {
   sum := sha256.Sum256(data)
   return hex.EncodeToString(sum[:])
 }
@@ -1619,18 +1619,18 @@ func sumByte(data []byte) string {
 
 // --- 工具链管理模块 ---
 // --- 工具链管理：Go 依赖与 Actions 版本更新 ---
-// toolUp 更新 Go 依赖和工作流 Action 版本；更新后执行测试，失败时恢复原依赖文件。
-func toolUp() error {
+// updateToolchain 更新 Go 依赖和工作流 Action 版本；更新后执行测试，失败时恢复原依赖文件。
+func updateToolchain() error {
   modules := []string{
     "github.com/maxmind/mmdbwriter",
     "github.com/oschwald/geoip2-golang/v2",
     "github.com/oschwald/maxminddb-golang/v2",
     "go4.org/netipx",
   }
-  activeGo := goVer()
+  activeGo := goVersion()
   oldVersions := make(map[string]string, len(modules))
   for _, module := range modules {
-    oldVersions[module] = modVer(module)
+    oldVersions[module] = moduleVersion(module)
   }
 
   oldMod, err := os.ReadFile("go.mod")
@@ -1659,7 +1659,7 @@ func toolUp() error {
     updateErr = fmt.Errorf("tests: %w", err)
   }
   if updateErr != nil {
-    modBack(oldMod, oldSum)
+    restoreModuleFiles(oldMod, oldSum)
     fmt.Fprintf(&report, "- Status: failed; previous dependency files restored\n- Reason: %v\n", updateErr)
     if err := runCmd("go", "mod", "tidy"); err != nil {
       return err
@@ -1675,7 +1675,7 @@ func toolUp() error {
   fmt.Fprintln(&report, "|---|---|---|---|")
   updatedModules := 0
   for _, module := range modules {
-    curr := modVer(module)
+    curr := moduleVersion(module)
     status := "unchanged"
     if oldVersions[module] != curr {
       status = "updated"
@@ -1689,21 +1689,21 @@ func toolUp() error {
     fmt.Fprintf(&report, "\n- Dependency result: %d module(s) updated\n", updatedModules)
   }
 
-  if err := actRefs(&report); err != nil {
+  if err := updateActionRefs(&report); err != nil {
     fmt.Fprintf(&report, "- Status: update failed; existing workflow references retained\n- Reason: %v\n", err)
   }
   fmt.Fprintf(&report, "\n### Go toolchain\n- Active: %s\n", activeGo)
 
   reportText := report.String()
   fmt.Printf("Toolchain update report:\n%s", reportText)
-  if err := toolSum(reportText); err != nil {
+  if err := writeToolchainSummary(reportText); err != nil {
     return err
   }
-  return toolCommit()
+  return commitToolchainUpdates()
 }
 
 // --- Go 模块版本与文件恢复辅助函数 ---
-func modVer(module string) string {
+func moduleVersion(module string) string {
   output, err := exec.Command("go", "list", "-m", module).Output()
   if err != nil {
     return "unknown"
@@ -1715,7 +1715,7 @@ func modVer(module string) string {
   return fields[1]
 }
 
-func modBack(goMod, goSum []byte) {
+func restoreModuleFiles(goMod, goSum []byte) {
   if len(goMod) > 0 {
     _ = os.WriteFile("go.mod", goMod, 0644)
   }
@@ -1734,8 +1734,8 @@ func runCmd(name string, args ...string) error {
 }
 
 // --- GitHub Actions 版本自动更新 ---
-// actRefs 查询指定 Action 的最新稳定版本，并更新工作流中的版本引用。
-func actRefs(report *strings.Builder) error {
+// updateActionRefs 查询指定 Action 的最新稳定版本，并更新工作流中的版本引用。
+func updateActionRefs(report *strings.Builder) error {
   path := filepath.Join(".github", "workflows", "build.yml")
   content, err := os.ReadFile(path)
   if err != nil {
@@ -1746,7 +1746,7 @@ func actRefs(report *strings.Builder) error {
   fmt.Fprintln(report, "| Action | Previous | Current | Result |")
   fmt.Fprintln(report, "|---|---|---|---|")
   for _, repo := range []string{"actions/checkout", "actions/setup-go"} {
-    tag, err := stableRel(repo)
+    tag, err := latestStableRelease(repo)
     if err != nil {
       return err
     }
@@ -1766,7 +1766,7 @@ func actRefs(report *strings.Builder) error {
   return os.WriteFile(path, []byte(updated), 0644)
 }
 
-func stableRel(repo string) (string, error) {
+func latestStableRelease(repo string) (string, error) {
   req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/latest", nil)
   if err != nil {
     return "", err
@@ -1798,7 +1798,7 @@ func stableRel(repo string) (string, error) {
 }
 
 // --- 工具链更新报告 ---
-func toolSum(report string) error {
+func writeToolchainSummary(report string) error {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
   if path == "" {
     return nil
@@ -1813,7 +1813,7 @@ func toolSum(report string) error {
   return nil
 }
 
-func goVer() string {
+func goVersion() string {
   output, err := exec.Command("go", "version").Output()
   if err != nil {
     return "unknown"
@@ -1822,8 +1822,8 @@ func goVer() string {
 }
 
 // --- 工具链变更提交与推送 ---
-// toolCommit 提交发生变化的依赖和工作流文件；推送失败时先变基 main，再重试推送。
-func toolCommit() error {
+// commitToolchainUpdates 提交发生变化的依赖和工作流文件；推送失败时先变基 main，再重试推送。
+func commitToolchainUpdates() error {
   diff := exec.Command("git", "diff", "--quiet", "--", "go.mod", "go.sum", ".github/workflows/build.yml")
   if err := diff.Run(); err == nil {
     return nil

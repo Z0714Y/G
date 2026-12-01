@@ -60,7 +60,7 @@ func TestParsePrefix(t *testing.T) {
 func TestAddTextRangesMergesDuplicates(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
   data := []byte("10.0.0.0/8\n10.1.0.0/16\n10.0.0.0/8\n")
-  stats, err := txtIP(bld, data, "ipv4")
+  stats, err := parseTextIPRanges(bld, data, "ipv4")
   if err != nil {
     t.Fatal(err)
   }
@@ -79,7 +79,7 @@ func TestAddTextRangesMergesDuplicates(t *testing.T) {
 
 func TestAddTextRangesReportsRejectedSource(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
-  stats, err := txtIP(bld, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
+  stats, err := parseTextIPRanges(bld, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
   if err == nil {
     t.Fatal("expected source to be rejected")
   }
@@ -95,9 +95,9 @@ func TestAddTextRangesReportsRejectedSource(t *testing.T) {
 
 func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
-  first, err := txtIP(bld, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
+  first, err := parseTextIPRanges(bld, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
   if err != nil { t.Fatal(err) }
-  second, err := txtIP(bld, []byte("10.128.0.0/9\n10.128.0.0/9\n"), "ipv4")
+  second, err := parseTextIPRanges(bld, []byte("10.128.0.0/9\n10.128.0.0/9\n"), "ipv4")
   if err != nil { t.Fatal(err) }
   if first.Valid != 3 || first.Unique != 1 || second.Valid != 2 || second.Unique != 1 {
     t.Fatalf("source stats = %+v / %+v", first, second)
