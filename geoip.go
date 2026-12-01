@@ -167,7 +167,7 @@ func run() error {
   return nil
 }
 
-// --- CN 数据构建：数据源获取、筛选与转换 ---
+// --- 数据库配置读取 ---
 // readGeoIPConfig 读取并解析统一数据库配置。
 func readGeoIPConfig() (map[string]any, error) {
   data, err := os.ReadFile("config.json")
@@ -181,6 +181,7 @@ func readGeoIPConfig() (map[string]any, error) {
   return config, nil
 }
 
+// --- CN 数据构建：数据源获取、筛选与转换 ---
 // cnBuild 汇总已启用的中国 IP 数据源，统计网段并构建、校验最终数据库。
 func cnBuild(sources *[]sourceResult) databaseResult {
   stats := new(cnBuildStats)
