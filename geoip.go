@@ -608,7 +608,7 @@ func processCNPrefixes(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePri
   return *stats, nil
 }
 
-var reservedIPSet = sync.OnceValue(func() (*netipx.IPSet, error) {
+var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
   bld := new(netipx.IPSetBuilder)
   for _, value := range privateCIDRs {
     pfx, err := netip.ParsePrefix(value)
