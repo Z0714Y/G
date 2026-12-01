@@ -93,6 +93,7 @@ type buildResult struct {
 
 // --- 全局限制与公共客户端 ---
 const maxSourceBytes = 64 * 1024 * 1024
+const maxPrivateSourceBytes = 256 * 1024 * 1024
 const maxDatabaseBytes = 512 * 1024 * 1024
 const maxHTTPRetries = 3
 const maxSourceWorkers = 4
@@ -339,7 +340,7 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
       defer wg.Done()
       sem <- struct{}{}
       defer func(){ <-sem }()
-      fetched[i].body, fetched[i].err = fetchSource(uri, "")
+      fetched[i].body, fetched[i].err = fetchSource(uri, "", maxSourceBytes)
     }(i, uri)
   }
   wg.Wait()
@@ -958,7 +959,7 @@ func downloadPrivateFile(uri, path string, prepare func(string) error) error {
   if token == "" {
     return errors.New("TOKEN is not set")
   }
-  body, err := fetchSource(uri, token)
+  body, err := fetchSource(uri, token, maxPrivateSourceBytes)
   if err != nil {
     return err
   }
@@ -994,8 +995,8 @@ func downloadPrivateFile(uri, path string, prepare func(string) error) error {
   return nil
 }
 
-func fetchSource(uri, token string) ([]byte, error) {
-  body, status, err := fetchHTTP(uri, token, nil, maxSourceBytes)
+func fetchSource(uri, token string, maxBytes int64) ([]byte, error) {
+  body, status, err := fetchHTTP(uri, token, nil, maxBytes)
   if err != nil {
     return nil, err
   }
@@ -1076,7 +1077,14 @@ func httpRetryDelay(resp *http.Response, attempt int) time.Duration {
   delay := time.Duration(attempt*2) * time.Second
   if value := resp.Header.Get("Retry-After"); value != "" {
     if seconds, err := strconv.Atoi(value); err == nil {
-      delay = time.Duration(seconds) * time.Second
+      switch {
+      case seconds <= 0:
+        delay = 0
+      case seconds >= 60:
+        delay = time.Minute
+      default:
+        delay = time.Duration(seconds) * time.Second
+      }
     } else if retryTime, err := http.ParseTime(value); err == nil {
       delay = time.Until(retryTime)
     }
