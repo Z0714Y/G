@@ -1,9 +1,6 @@
 name: build.yml
 
 on:
-  push:
-    branches:
-      - main
   schedule:
     - cron: "0 21 * * *"
   workflow_dispatch:
@@ -61,7 +58,6 @@ jobs:
           go vet ./...
 
       - name: Build, validate, and publish databases
-        if: github.event_name != 'push'
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GO_VERSION: ${{ steps.go.outputs.version }}
