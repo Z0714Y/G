@@ -247,7 +247,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
   prior4, prior6 := make([]netip.Prefix, 0), make([]netip.Prefix, 0)
   uniq4, uniq6 := 0, 0
   if hasCSV {
-    count4, count6, unique4, unique6, err := mmCN(paths, bld)
+    count4, count6, unique4, unique6, err := parseMaxMindCountryCSV(paths, bld)
     if err != nil { return fail(fmt.Errorf("MaxMind CN CSV: %w", err)) }
     stats.MaxMindIPv4, stats.MaxMindIPv6 = count4, count6
     stats.InputIPv4 += count4
@@ -298,7 +298,7 @@ func cnBuild(sources *[]sourceResult) databaseResult {
     if err == nil {
       prev := prior4
       if family == "ipv6" { prev = prior6 }
-      parsed.CrossDup, parsed.Overlap = cmpIP(parsed.Prefixes, prev)
+      parsed.CrossDup, parsed.Overlap = comparePrefixes(parsed.Prefixes, prev)
       if family == "ipv4" {
         stats.CrossDuplicateIPv4 += parsed.CrossDup
         stats.OverlapIPv4 += parsed.Overlap
@@ -327,13 +327,13 @@ func cnBuild(sources *[]sourceResult) databaseResult {
   if !has4 || !has6 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%t, IPv6=%t", has4, has6)) }
 
   var errStats error
-  *stats, errStats = cnPriv(bld, stats, hasPriv)
+  *stats, errStats = processCNPrefixes(bld, stats, hasPriv)
   stats.AggregationIPv4 = maxInt(0, uniq4-stats.MergedIPv4-stats.CrossDuplicateIPv4)
   stats.AggregationIPv6 = maxInt(0, uniq6-stats.MergedIPv6-stats.CrossDuplicateIPv6)
   if errStats != nil { return fail(fmt.Errorf("CN range statistics: %w", errStats)) }
   out := filepath.Join(output.OutputDir, output.OutputName)
-  if err := mkPriv(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
-  if err := valPriv(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
+  if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
+  if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   info, err := os.Stat(out)
   if err != nil { return fail(err) }
   hash, err := fileSum(out)
@@ -360,8 +360,8 @@ func outCfg(config map[string]any) (countryOutput, error) {
 }
 
 // --- MaxMind CSV 与 IP 网段解析 ---
-// mmCN 根据位置 ID 查找国家代码，仅将中国的 IPv4 和 IPv6 网段加入集合。
-func mmCN(paths [3]string, bld *netipx.IPSetBuilder) (int, int, int, int, error) {
+// parseMaxMindCountryCSV 根据位置 ID 查找国家代码，仅将中国的 IPv4 和 IPv6 网段加入集合。
+func parseMaxMindCountryCSV(paths [3]string, bld *netipx.IPSetBuilder) (int, int, int, int, error) {
   file, err := os.Open(paths[0])
   if err != nil { return 0, 0, 0, 0, err }
   reader := csv.NewReader(file)
@@ -379,9 +379,9 @@ func mmCN(paths [3]string, bld *netipx.IPSetBuilder) (int, int, int, int, error)
   if err := file.Close(); err != nil { return 0, 0, 0, 0, err }
   if len(countries) == 0 { return 0, 0, 0, 0, errors.New("empty country locations") }
   builder4, builder6 := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
-  count4, err := mmBlk(paths[1], "ipv4", countries, builder4)
+  count4, err := parseMaxMindBlocksCSV(paths[1], "ipv4", countries, builder4)
   if err != nil { return count4, 0, 0, 0, err }
-  count6, err := mmBlk(paths[2], "ipv6", countries, builder6)
+  count6, err := parseMaxMindBlocksCSV(paths[2], "ipv6", countries, builder6)
   if err != nil { return count4, count6, 0, 0, err }
   if count4+count6 == 0 { return 0, 0, 0, 0, errors.New("no CN ranges in MaxMind CSV") }
   set4, err := builder4.IPSet()
@@ -393,7 +393,7 @@ func mmCN(paths [3]string, bld *netipx.IPSetBuilder) (int, int, int, int, error)
   return count4, count6, len(set4.Prefixes()), len(set6.Prefixes()), nil
 }
 
-func mmBlk(path, family string, countries map[string]string, bld *netipx.IPSetBuilder) (int, error) {
+func parseMaxMindBlocksCSV(path, family string, countries map[string]string, bld *netipx.IPSetBuilder) (int, error) {
   file, err := os.Open(path)
   if err != nil { return 0, err }
   defer file.Close()
@@ -461,12 +461,12 @@ func txtIP(bld *netipx.IPSetBuilder, data []byte, family string) (rangeStats, er
   return stats, nil
 }
 
-func cmpIP(curr, prev []netip.Prefix) (int, int) {
+func comparePrefixes(current, previous []netip.Prefix) (int, int) {
   exact, overlap := 0, 0
-  for _, pfx := range curr {
+  for _, pfx := range current {
     foundExact, foundOverlap := false, false
-    for _, old := range prev {
-      if !ovlIP(pfx, old) { continue }
+    for _, old := range previous {
+      if !prefixesOverlap(pfx, old) { continue }
       if pfx == old { foundExact = true } else { foundOverlap = true }
     }
     if foundExact { exact++ } else if foundOverlap { overlap++ }
@@ -498,25 +498,20 @@ func parsePrefix(line string) (netip.Prefix, error) {
   return pfx.Masked(), nil
 }
 
-func cnStat(bld *netipx.IPSetBuilder, stats *cnBuildStats) (cnBuildStats, error) {
-  return cnPriv(bld, stats, true)
-}
-
-// cnPriv 统计合并后的网段；按配置决定是否剔除私有及保留地址段，再计算最终数量。
-func cnPriv(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) (cnBuildStats, error) {
+func processCNPrefixes(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) (cnBuildStats, error) {
   merged, err := bld.IPSet()
   if err != nil { return *stats, err }
-  merged4, merged6 := cntFam(merged.Prefixes())
+  merged4, merged6 := countPrefixesByFamily(merged.Prefixes())
   stats.MergedIPv4, stats.MergedIPv6 = merged4, merged6
 
   if includePrivate {
-    private, err := privIP()
+    private, err := reservedIPSet()
     if err != nil { return *stats, err }
     privatePrefixes := private.Prefixes()
-    stats.PrivateIPv4, stats.PrivateIPv6 = cntFam(privatePrefixes)
+    stats.PrivateIPv4, stats.PrivateIPv6 = countPrefixesByFamily(privatePrefixes)
     for _, pfx := range merged.Prefixes() {
       for _, reserved := range privatePrefixes {
-        if ovlIP(pfx, reserved) {
+        if prefixesOverlap(pfx, reserved) {
           if pfx.Addr().Is4() { stats.PrivateOverlapIPv4++ } else { stats.PrivateOverlapIPv6++ }
           break
         }
@@ -526,11 +521,11 @@ func cnPriv(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) 
   }
   final, err := bld.IPSet()
   if err != nil { return *stats, err }
-  stats.FinalIPv4, stats.FinalIPv6 = cntFam(final.Prefixes())
+  stats.FinalIPv4, stats.FinalIPv6 = countPrefixesByFamily(final.Prefixes())
   return *stats, nil
 }
 
-func privIP() (*netipx.IPSet, error) {
+func reservedIPSet() (*netipx.IPSet, error) {
   bld := new(netipx.IPSetBuilder)
   for _, value := range privateCIDRs {
     pfx, err := netip.ParsePrefix(value)
@@ -540,7 +535,7 @@ func privIP() (*netipx.IPSet, error) {
   return bld.IPSet()
 }
 
-func cntFam(prefixes []netip.Prefix) (int, int) {
+func countPrefixesByFamily(prefixes []netip.Prefix) (int, int) {
   ipv4, ipv6 := 0, 0
   for _, pfx := range prefixes {
     if pfx.Addr().Is4() { ipv4++ } else { ipv6++ }
@@ -548,17 +543,12 @@ func cntFam(prefixes []netip.Prefix) (int, int) {
   return ipv4, ipv6
 }
 
-func ovlIP(a, b netip.Prefix) bool {
-  return a.Contains(b.Addr()) || b.Contains(a.Addr())
+func prefixesOverlap(first, second netip.Prefix) bool {
+  return first.Contains(second.Addr()) || second.Contains(first.Addr())
 }
 
 // --- CN MMDB 写入与校验 ---
-func mkCN(sourcePath, out string, cnBuilder *netipx.IPSetBuilder) error {
-  return mkPriv(sourcePath, out, cnBuilder, true)
-}
-
-// mkPriv 保留源数据库的国家信息结构，并将网络记录替换为处理后的中国 IP 网段。
-func mkPriv(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
+func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
   defer source.Close()
@@ -568,10 +558,10 @@ func mkPriv(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePriva
   }
   epoch := int64(source.Metadata.BuildEpoch)
   if epoch <= 0 { return errors.New("Country.mmdb has invalid build epoch") }
-  record, err := findCN(source)
+  record, err := findChinaRecord(source)
   if err != nil { return err }
 
-  privateSet, err := privIP()
+  privateSet, err := reservedIPSet()
   if err != nil { return err }
   if includePrivate { cnBuilder.RemoveSet(privateSet) }
   cnSet, err := cnBuilder.IPSet()
@@ -608,7 +598,7 @@ func mkPriv(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePriva
   return os.Rename(temp, out)
 }
 
-func findCN(source *maxminddb.Reader) (mmdbtype.Map, error) {
+func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
   for network := range source.Networks() {
     var record geoip2.Country
     if err := network.Decode(&record); err != nil { return nil, err }
@@ -625,29 +615,29 @@ func findCN(source *maxminddb.Reader) (mmdbtype.Map, error) {
     if !strings.EqualFold(strings.TrimSpace(country.ISOCode), "CN") { continue }
     return mmdbtype.Map{
       "continent":mmdbtype.Map{
-        "names":mmName(record.Continent.Names),
+        "names":maxMindNames(record.Continent.Names),
         "code":mmdbtype.String(record.Continent.Code),
         "geoname_id":mmdbtype.Uint32(uint32(record.Continent.GeoNameID)),
       },
-      "country":cnRec(country),
-      "registered_country":cnRec(record.RegisteredCountry),
-      "represented_country":repRec(record.RepresentedCountry),
+      "country":countryRecord(country),
+      "registered_country":countryRecord(record.RegisteredCountry),
+      "represented_country":representedCountryRecord(record.RepresentedCountry),
     }, nil
   }
   return nil, errors.New("Country.mmdb contains no CN record")
 }
 
-func cnRec(country geoip2.CountryRecord) mmdbtype.Map {
+func countryRecord(country geoip2.CountryRecord) mmdbtype.Map {
   return mmdbtype.Map{
-    "names":mmName(country.Names),
+    "names":maxMindNames(country.Names),
     "iso_code":mmdbtype.String(country.ISOCode),
     "geoname_id":mmdbtype.Uint32(uint32(country.GeoNameID)),
     "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),
   }
 }
 
-func repRec(country geoip2.RepresentedCountry) mmdbtype.Map {
-  record := cnRec(geoip2.CountryRecord{
+func representedCountryRecord(country geoip2.RepresentedCountry) mmdbtype.Map {
+  record := countryRecord(geoip2.CountryRecord{
     Names:country.Names,
     ISOCode:country.ISOCode,
     GeoNameID:country.GeoNameID,
@@ -657,7 +647,7 @@ func repRec(country geoip2.RepresentedCountry) mmdbtype.Map {
   return record
 }
 
-func mmName(names geoip2.Names) mmdbtype.Map {
+func maxMindNames(names geoip2.Names) mmdbtype.Map {
   return mmdbtype.Map{
     "de":mmdbtype.String(names.German),
     "en":mmdbtype.String(names.English),
@@ -680,12 +670,7 @@ var privateCIDRs = []string{
   "2620:4f:8000::/48","3fff::/20","5f00::/16","fc00::/7","fe80::/10","ff00::/8",
 }
 
-func valCN(path string) error {
-  return valPriv(path, true)
-}
-
-// valPriv 检查数据库能否正常读取、必要国家记录是否存在，以及私有网段处理是否符合配置。
-func valPriv(path string, includePrivate bool) error {
+func validateCNDatabase(path string, includePrivate bool) error {
   reader, err := maxminddb.Open(path)
   if err != nil { return err }
   defer reader.Close()
@@ -713,7 +698,7 @@ func valPriv(path string, includePrivate bool) error {
   return nil
 }
 
-func valDB(path string) error {
+func validateASNDatabase(path string) error {
   reader, err := maxminddb.Open(path)
   if err != nil { return err }
   defer reader.Close()
@@ -749,7 +734,7 @@ func asnBuild() databaseResult {
   if err := cpFile(source, target); err != nil {
     return databaseResult{Error: err.Error()}
   }
-  if err := valDB(target); err != nil {
+  if err := validateASNDatabase(target); err != nil {
     return databaseResult{Error: fmt.Sprintf("asn.mmdb validation: %v", err)}
   }
   info, err := os.Stat(target)
@@ -974,8 +959,8 @@ func sumOut(result buildResult) {
     fmt.Fprintf(file, "| 跨来源完全重复网段 | %d | %d |\n", stats.CrossDuplicateIPv4, stats.CrossDuplicateIPv6)
     fmt.Fprintf(file, "| 跨来源部分重叠网段 | %d | %d |\n", stats.OverlapIPv4, stats.OverlapIPv6)
     fmt.Fprintf(file, "| 跨来源重叠及 CIDR 归并减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
-    fmt.Fprintf(file, "| Merged 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
-    fmt.Fprintf(file, "| 特殊网段数量 written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
+    fmt.Fprintf(file, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
+    fmt.Fprintf(file, "| 特殊及保留网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(file, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
     fmt.Fprintf(file, "\n最终 cn.mmdb 大小：%d 字节（约 %.1f KiB）\n", result.CN.Size, float64(result.CN.Size)/1024)
   }
@@ -1039,7 +1024,7 @@ func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string
     fmt.Fprintf(&report, "| 排除特殊网段前合并数量 | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
     fmt.Fprintf(&report, "| 跨来源完全重复网段 | %d | %d |\n", stats.CrossDuplicateIPv4, stats.CrossDuplicateIPv6)
     fmt.Fprintf(&report, "| 跨来源部分重叠网段 | %d | %d |\n", stats.OverlapIPv4, stats.OverlapIPv6)
-    fmt.Fprintf(&report, "| CIDR 聚合减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
+    fmt.Fprintf(&report, "| 网段重叠及 CIDR 归并减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
     fmt.Fprintf(&report, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(&report, "| 特殊网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(&report, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
@@ -1184,7 +1169,7 @@ func publish(result buildResult) error {
     curr[name] = data
   }
 
-  releaseList, err := rels(repo)
+  releaseList, err := fetchReleases(repo)
   if err != nil {
     return err
   }
@@ -1208,7 +1193,7 @@ func publish(result buildResult) error {
     if hasPendingRelease {
       releaseTag = pendingRelease.TagName
     } else {
-      releaseTag, err = nextTag(releaseList)
+      releaseTag, err = nextReleaseTag(releaseList)
       if err != nil {
         return err
       }
@@ -1221,7 +1206,7 @@ func publish(result buildResult) error {
       if _, err := ghCmd(args...); err != nil {
         return err
       }
-      releaseList, err = rels(repo)
+      releaseList, err = fetchReleases(repo)
       if err != nil {
         return err
       }
@@ -1448,7 +1433,7 @@ func pushDB(repo string, exists bool, newSHA string) error {
 }
 
 // --- Release 查询与版本标签管理 ---
-func rels(repo string) ([]githubRelease, error) {
+func fetchReleases(repo string) ([]githubRelease, error) {
   output, err := ghCmd("api", "--paginate", "--slurp", "repos/"+repo+"/releases?per_page=100")
   if err != nil {
     return nil, err
@@ -1457,31 +1442,31 @@ func rels(repo string) ([]githubRelease, error) {
   if err := json.Unmarshal(output, &pages); err != nil {
     return nil, err
   }
-  rels := make([]githubRelease, 0)
+  releases := make([]githubRelease, 0)
   for _, page := range pages {
     var items []githubRelease
     if err := json.Unmarshal(page, &items); err != nil {
       return nil, err
     }
-    rels = append(rels, items...)
+    releases = append(releases, items...)
   }
-  return rels, nil
+  return releases, nil
 }
 
-func nextTag(rels []githubRelease) (string, error) {
+func nextReleaseTag(releases []githubRelease) (string, error) {
   now := time.Now().In(time.FixedZone("CST", 8*60*60))
-  return tagAt(rels, now), nil
+  return nextReleaseTagAt(releases, now), nil
 }
 
-// tagAt 生成累计序号和当日序号，同时兼容旧版四段式标签。
-func tagAt(rels []githubRelease, now time.Time) string {
+// nextReleaseTagAt 生成累计序号和当日序号，同时兼容旧版四段式标签。
+func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
   date := now.Format("2006.01.02")
   dailyMax := make(map[string]int)
   legacyDailyMax := make(map[string]int)
   cumulativeMax, cumulativeDate := 0, ""
 
-  for _, rel := range rels {
-    releaseDate, cumulative, daily, ok := tagParse(rel.TagName)
+  for _, rel := range releases {
+    releaseDate, cumulative, daily, ok := parseReleaseTag(rel.TagName)
     if !ok {
       continue
     }
@@ -1506,7 +1491,7 @@ func tagAt(rels []githubRelease, now time.Time) string {
   return fmt.Sprintf("%s.%d.%d", date, cumulativeTotal+1, dailyMax[date]+1)
 }
 
-func tagParse(tag string) (string, int, int, bool) {
+func parseReleaseTag(tag string) (string, int, int, bool) {
   tag = strings.TrimPrefix(tag, "v")
   parts := strings.Split(tag, ".")
   if len(parts) != 4 && len(parts) != 5 {
@@ -1550,8 +1535,8 @@ func relNote(result buildResult, files []string) string {
   return notes
 }
 
-func findRel(rels []githubRelease, tag string, draft bool) (githubRelease, bool) {
-  for _, rel := range rels {
+func findRel(fetchReleases []githubRelease, tag string, draft bool) (githubRelease, bool) {
+  for _, rel := range fetchReleases {
     if rel.TagName == tag && rel.Draft == draft {
       return rel, true
     }
@@ -1559,8 +1544,8 @@ func findRel(rels []githubRelease, tag string, draft bool) (githubRelease, bool)
   return githubRelease{}, false
 }
 
-func findDraft(rels []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
-  for _, rel := range rels {
+func findDraft(fetchReleases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
+  for _, rel := range fetchReleases {
     if !rel.Draft || len(rel.Assets) != len(files) {
       continue
     }
