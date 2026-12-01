@@ -1,5 +1,3 @@
-github.com/Loyalsoldier/geoip v0.0.0-20261201004536-d8218ba1f43d h1:7KCGubpEB62MlxsmgQE/ATYrs0bIt+7qE1eHq1UGxWo=
-github.com/Loyalsoldier/geoip v0.0.0-20261201004536-d8218ba1f43d/go.mod h1:qVMILo/2+zn2avvFWwLDD02LjC/3QQRZQjTxKfh5mwU=
 github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=
 github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=
@@ -15,8 +13,6 @@ github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
-github.com/maxmind/mmdbverify v1.2.0 h1:0jGX5HQfiy6nQ5g/Q+HCE7EhH9BXHkx96Xd8ekaSSB4=
-github.com/maxmind/mmdbverify v1.2.0/go.mod h1:fQ2RreQTlkxFDaA1OZ3fs4VvV6VBnnT8bHe/0a3s4TE=
 github.com/maxmind/mmdbwriter v1.2.0 h1:hyvDopImmgvle3aR8AaddxXnT0iQH2KWJX3vNfkwzYM=
 github.com/maxmind/mmdbwriter v1.2.0/go.mod h1:EQmKHhk2y9DRVvyNxwCLKC5FrkXZLx4snc5OlLY5XLE=
 github.com/metacubex/bart v0.29.0 h1:yVc/lLdDqn+7FShI0qUghStHl0/d3mn4EH/I5R5niKk=
