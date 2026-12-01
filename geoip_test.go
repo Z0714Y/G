@@ -1,11 +1,11 @@
-// geoip_test.go tests IP range processing, MMDB validation, and Release versioning.
+// geoip_test.go tests IP ranges, MMDB validation, Release versioning, and build reports.
 package main
 
 import (
   "net/netip"
   "os"
-  "strings"
   "path/filepath"
+  "strings"
   "testing"
   "time"
 
