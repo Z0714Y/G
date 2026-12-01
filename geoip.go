@@ -1043,6 +1043,9 @@ func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string
     fmt.Fprintf(&report, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(&report, "| 特殊网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(&report, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
+    if result.CN.Size > 0 {
+      fmt.Fprintf(&report, "\n最终 cn.mmdb 大小：%d 字节（约 %.1f KiB）\n", result.CN.Size, float64(result.CN.Size)/1024)
+    }
   }
 
   fmt.Fprintln(&report, "\n## 数据来源明细")
