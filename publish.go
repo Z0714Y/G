@@ -63,7 +63,7 @@ func publishDatabases(result buildResult) error {
     "asn.mmdb": result.ASN,
   }
   force := os.Getenv("FORCE_PUBLISH") == "true"
-  changed := make(map[string]bool, 2)
+  shouldPublish := make(map[string]bool, 2)
   releaseFiles := make([]string, 0, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
@@ -78,7 +78,7 @@ func publishDatabases(result buildResult) error {
       return fmt.Errorf("%s changed after validation", name)
     }
     if force || item.SHA256 != oldHashes[name] {
-      changed[name] = true
+      shouldPublish[name] = true
       releaseFiles = append(releaseFiles, name)
     }
     current[name] = data
@@ -132,8 +132,8 @@ func publishDatabases(result buildResult) error {
     }
   }
 
-  branchChanged := changed["cn.mmdb"] || changed["asn.mmdb"]
-  if branchChanged {
+  shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
+  if shouldCommit {
     commitSHA, err := createDatabaseCommit(repository, branchSHA, branchExists, current)
     if err != nil {
       return err
@@ -151,7 +151,7 @@ func publishDatabases(result buildResult) error {
 
   cdnFailed := false
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if !changed[name] {
+    if !shouldPublish[name] {
       continue
     }
     url := "https://purge.jsdelivr.net/gh/" + repository + "@mmdb/" + name
@@ -177,7 +177,7 @@ func publishDatabases(result buildResult) error {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
     if err == nil {
       branchStatus := "unchanged"
-      if branchChanged {
+      if shouldCommit {
         branchStatus = "updated"
       }
       fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n- Recovered pending Releases: %d\n", branchStatus, recovered)
