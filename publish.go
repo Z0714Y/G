@@ -1,21 +1,21 @@
 package main
 
 import (
-  "errors"
-  "fmt"
-  "io"
-  "os"
-  "regexp"
-  "strconv"
-  "strings"
-  "time"
   "crypto/sha256"
   "encoding/base64"
   "encoding/hex"
   "encoding/json"
+  "errors"
+  "fmt"
+  "io"
   "net/http"
+  "os"
   "os/exec"
   "path/filepath"
+  "regexp"
+  "strconv"
+  "strings"
+  "time"
 )
 
 // --- GitHub Release 数据结构 ---
