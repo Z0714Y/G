@@ -482,7 +482,13 @@ func writeSummary(result buildResult) {
   }
   defer file.Close()
 
-  fmt.Fprintf(file, "## GeoDB build\n\nTrigger: `%s`\n\n", result.Trigger)
+  status := "Success"
+  if !result.CN.Success && !result.ASN.Success {
+    status = "Failed"
+  } else if !result.CN.Success || !result.ASN.Success {
+    status = "Partial Success"
+  }
+  fmt.Fprintf(file, "## GeoDB build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
   writeDatabaseSummary(file, "cn.mmdb", result.CN)
   writeDatabaseSummary(file, "asn.mmdb", result.ASN)
   fmt.Fprintln(file, "\n### CN sources")
