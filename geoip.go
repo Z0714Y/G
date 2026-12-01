@@ -363,7 +363,7 @@ func validateRanges(data []byte, family string) (int, error) {
     valid++
   }
   if valid == 0 {
-    return 0, errors.New("no valid IP ranges")
+    return 0, fmt.Errorf("no valid %s ranges", family)
   }
   if invalid > 3 && invalid*20 > valid {
     return 0, fmt.Errorf("too many invalid lines: %d valid, %d invalid", valid, invalid)
