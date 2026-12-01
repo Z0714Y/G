@@ -958,7 +958,8 @@ func validateCountryMMDB(path string) error {
   if err != nil {
     return err
   }
-  return reader.Close()
+  defer reader.Close()
+  return nil
 }
 
 // --- 私有 MaxMind 文件下载 ---
