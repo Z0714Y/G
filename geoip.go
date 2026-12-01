@@ -12,10 +12,10 @@ import (
   "net/http"
   "net/netip"
   "os"
+  "os/exec"
   "path/filepath"
   "strings"
   "time"
-  "os/exec"
 
   "github.com/maxmind/mmdbwriter"
   "github.com/oschwald/maxminddb-golang/v2"
@@ -341,7 +341,7 @@ func fetchText(uri string) ([]byte, error) {
       if readErr != nil {
         lastErr = readErr
       } else if len(body) > maxSourceBytes {
-        lastErr = errors.New(fmt.Sprintf("source response exceeds %d MiB", maxSourceBytes/(1<<20)))
+        lastErr = fmt.Errorf("source response exceeds %d MiB", maxSourceBytes/(1<<20))
       } else if response.StatusCode >= 200 && response.StatusCode < 300 {
         trimmed := bytes.TrimSpace(body)
         lower := bytes.ToLower(trimmed)
