@@ -5,6 +5,20 @@ Automatically builds and publishes two MaxMind databases:
 - `cn.mmdb`: GeoLite2 Country data with validated China IPv4 and IPv6 ranges.
 - `asn.mmdb`: the ASN database from the private source repository.
 
+## Download links
+
+| Item | File | GitHub RAW | CDN |
+| :--: | :--: | :--: | :--: |
+| GeoIP | cn.mmdb | [Download](https://raw.githubusercontent.com/Z0714Y/GeoDB/mmdb/cn.mmdb) | [Download](https://cdn.jsdelivr.net/gh/Z0714Y/GeoDB@mmdb/cn.mmdb) |
+| ASN | asn.mmdb | [Download](https://raw.githubusercontent.com/Z0714Y/GeoDB/mmdb/asn.mmdb) | [Download](https://cdn.jsdelivr.net/gh/Z0714Y/GeoDB@mmdb/asn.mmdb) |
+
+## URL configuration
+
+```ini
+geoip-url = https://raw.githubusercontent.com/Z0714Y/GeoDB/mmdb/cn.mmdb
+ipasn-url = https://raw.githubusercontent.com/Z0714Y/GeoDB/mmdb/asn.mmdb
+```
+
 ## Automation
 
 The workflow runs daily at 05:00 China Standard Time and can also be started manually.
@@ -33,6 +47,6 @@ The private checkout uses the `TOKEN` repository secret. No MaxMind database is 
 - `config.json`: CN input sources and conversion settings.
 - `geoip.go`: all Go modules, clearly separated by section headers, covering CN and ASN processing, MMDB conversion, validation, publication, Release management, CDN refresh, toolchain updates, and reporting.
 - `geoip_test.go`: tests for CIDR parsing, source filtering, deduplication, private-range priority, database metadata, Release tags, and build reports.
-- `config.json` → `mergeMaxMindCN`: `true` merges CN ranges from MaxMind CSV and all configured text sources; `false` uses only text sources. The default is `true`. Duplicate and overlapping CN ranges are merged, with private ranges taking priority.
+- `config.json`: each input source has an independent `enabled` switch. Disabled sources are skipped; private-range handling is controlled by the PRIVATE input.
 - `go.mod` and `go.sum`: Go module dependencies.
 - `.github/workflows/build.yml`: triggers, private checkout, and Go environment.
