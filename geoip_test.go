@@ -80,6 +80,26 @@ func TestAddTextRangesMergesDuplicates(t *testing.T) {
   }
 }
 
+func TestParseTextIPRangesHandlesBOMAndCRLF(t *testing.T) {
+  bld := new(netipx.IPSetBuilder)
+  data := []byte("\xef\xbb\xbf10.0.0.0/8\r\n10.1.0.0/16\r\n")
+  stats, err := parseTextIPRanges(bld, data, "ipv4")
+  if err != nil {
+    t.Fatal(err)
+  }
+  if stats.Valid != 2 || stats.Unique != 1 {
+    t.Fatalf("stats = %+v, want valid=2 unique=1", stats)
+  }
+  set, err := bld.IPSet()
+  if err != nil {
+    t.Fatal(err)
+  }
+  prefixes := set.Prefixes()
+  if len(prefixes) != 1 || prefixes[0].String() != "10.0.0.0/8" {
+    t.Fatalf("prefixes = %v, want [10.0.0.0/8]", prefixes)
+  }
+}
+
 func TestAddTextRangesReportsRejectedSource(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
   stats, err := parseTextIPRanges(bld, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
