@@ -211,9 +211,15 @@ jobs:
           if branch_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/mmdb" --jq '.object.sha' 2>/dev/null)"; then
             branch_exists=true
             for database in cn.mmdb asn.mmdb; do
-              curl --fail --silent --show-error --retry 2 \
-                "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/mmdb/$database" \
-                -o "$work/mmdb/$database" || rm -f "$work/mmdb/$database"
+              status="$(curl --silent --show-error --location --retry 2 --retry-all-errors --max-time 60 \
+                -o "$work/mmdb/$database" -w '%{http_code}' \
+                "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/mmdb/$database")"
+              if [ "$status" = "404" ]; then
+                rm -f "$work/mmdb/$database"
+              elif [ "$status" != "200" ]; then
+                echo "Failed to fetch existing $database from mmdb branch: HTTP $status" >&2
+                exit 1
+              fi
             done
           fi
 
