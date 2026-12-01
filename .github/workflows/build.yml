@@ -56,7 +56,8 @@ jobs:
             releases = json.load(response)
 
           version = next(item["version"] for item in releases if item.get("stable"))
-          with open("${GITHUB_OUTPUT}", "a", encoding="utf-8") as output:
+          import os
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"version={version.removeprefix('go')}\n")
           PY
 
