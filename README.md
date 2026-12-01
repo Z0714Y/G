@@ -14,7 +14,8 @@ The workflow runs daily at 05:00 China Standard Time and can also be started man
 - A failed database never replaces its previous valid version.
 - Successful databases are published to the `mmdb` branch and GitHub Releases.
 - Historical Releases are retained.
-- Tool dependencies and GitHub Actions references are checked for stable updates on every run.
+- Go tool dependencies and GitHub Actions references are checked for stable updates on every run. Validated updates are committed directly to `main`.
+- Publication and recovery are handled by the Go program; the workflow only prepares the environment and private inputs.
 
 ## Data sources
 
@@ -31,4 +32,4 @@ The private checkout uses the `TOKEN` repository secret. No MaxMind database is 
 - `config.json`: CN input sources and conversion settings.
 - `geoip.go`: source validation, conversion, database verification, and build reporting.
 - `go.mod` and `go.sum`: tracked Go tool dependencies.
-- `.github/workflows/build.yml`: scheduled builds, tool updates, and publication.
+- `.github/workflows/build.yml`: triggers, private checkout, and Go environment.
