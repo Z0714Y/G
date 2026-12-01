@@ -796,3 +796,63 @@ func TestDownloadPrivateFile(t *testing.T) {
     t.Fatalf("downloaded content = %q", data)
   }
 }
+
+
+func TestComparePrefixesFindsNestedAndExactRanges(t *testing.T) {
+  previous := []netip.Prefix{
+    netip.MustParsePrefix("10.0.0.0/8"),
+    netip.MustParsePrefix("10.1.0.0/16"),
+    netip.MustParsePrefix("2001:db8::/32"),
+  }
+  current := []netip.Prefix{
+    netip.MustParsePrefix("10.0.0.0/8"),
+    netip.MustParsePrefix("10.2.0.0/16"),
+    netip.MustParsePrefix("10.2.1.0/24"),
+    netip.MustParsePrefix("11.0.0.0/8"),
+    netip.MustParsePrefix("2001:db8:1::/48"),
+    netip.MustParsePrefix("2001:db9::/32"),
+  }
+  exact, overlap := comparePrefixes(current, previous)
+  if exact != 1 || overlap != 3 {
+    t.Fatalf("comparePrefixes() = %d/%d, want 1/3", exact, overlap)
+  }
+}
+
+func TestArchiveEntrySizeAllowed(t *testing.T) {
+  limit := uint64(maxArchiveBytes)
+  entryLimit := uint64(maxArchiveEntryBytes)
+  tests := []struct {
+    total uint64
+    size uint64
+    want bool
+  }{
+    {total:0, size:entryLimit, want:true},
+    {total:limit-entryLimit, size:entryLimit, want:true},
+    {total:limit-entryLimit+1, size:entryLimit, want:false},
+    {total:0, size:entryLimit+1, want:false},
+    {total:limit+1, size:0, want:false},
+  }
+  for _, test := range tests {
+    if got := archiveEntrySizeAllowed(test.total, test.size); got != test.want {
+      t.Errorf("archiveEntrySizeAllowed(%d, %d) = %t, want %t", test.total, test.size, got, test.want)
+    }
+  }
+}
+
+func TestASNBuildSkipsDisabledInput(t *testing.T) {
+  config := map[string]any{
+    "input": []any{
+      map[string]any{
+        "database":"asn",
+        "type":"maxmindMMDB",
+        "action":"copy",
+        "enabled":false,
+        "args":map[string]any{"path":"./private/ASN.mmdb"},
+      },
+    },
+  }
+  result := asnBuild(config)
+  if !result.Disabled || result.Success || result.Error != "" {
+    t.Fatalf("asnBuild() = %+v, want disabled result", result)
+  }
+}
