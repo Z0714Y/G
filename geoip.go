@@ -608,27 +608,17 @@ func processCNPrefixes(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePri
   return *stats, nil
 }
 
-var (
-  reservedSetOnce sync.Once
-  reservedSet *netipx.IPSet
-  reservedSetErr error
-)
-
-func reservedIPSet() (*netipx.IPSet, error) {
-  reservedSetOnce.Do(func() {
-    bld := new(netipx.IPSetBuilder)
-    for _, value := range privateCIDRs {
-      pfx, err := netip.ParsePrefix(value)
-      if err != nil {
-        reservedSetErr = err
-        return
-      }
-      bld.AddPrefix(pfx)
+var reservedIPSet = sync.OnceValue(func() (*netipx.IPSet, error) {
+  bld := new(netipx.IPSetBuilder)
+  for _, value := range privateCIDRs {
+    pfx, err := netip.ParsePrefix(value)
+    if err != nil {
+      return nil, err
     }
-    reservedSet, reservedSetErr = bld.IPSet()
-  })
-  return reservedSet, reservedSetErr
-}
+    bld.AddPrefix(pfx)
+  }
+  return bld.IPSet()
+})
 
 func countPrefixesByFamily(prefixes []netip.Prefix) (int, int) {
   ipv4, ipv6 := 0, 0
