@@ -54,7 +54,7 @@ jobs:
           version = next(item["version"] for item in releases if item.get("stable"))
           import os
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"version={version.removeprefix('go')}\\n")
+            output.write(f"version={version.removeprefix('go')}\n")
           PY
 
       - name: Set up latest stable Go
