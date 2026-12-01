@@ -46,6 +46,7 @@ type buildResult struct {
 
 const maxSourceBytes = 64 * 1024 * 1024
 const maxSourceRetries = 3
+const maxSourceWorkers = 4
 
 var client = &http.Client{Timeout: 45 * time.Second}
 
@@ -143,7 +144,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
   fetched := make([]fetchedSource, len(inputs))
   reports := make([]sourceResult, len(inputs))
   reportSet := make([]bool, len(inputs))
-  sem := make(chan struct{}, 4)
+  sem := make(chan struct{}, maxSourceWorkers)
   var sourceWG sync.WaitGroup
 
   for index, item := range inputs {
