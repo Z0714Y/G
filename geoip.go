@@ -1,3 +1,4 @@
+// geoip.go builds, validates, and publishes customized CN and ASN MaxMind databases.
 package main
 
 import (
@@ -595,11 +596,14 @@ func validateCountryMMDB(path string) error {
   for network := range reader.Networks() {
     var record geoip2.Country
     if err := network.Decode(&record); err != nil { return err }
-    switch strings.ToUpper(record.Country.ISOCode) {
+    code := strings.ToUpper(record.Country.ISOCode)
+    switch code {
     case "CN":
       hasCN = true
     case "PRIVATE":
       hasPrivate = true
+    default:
+      return fmt.Errorf("unexpected country code %q in CN MMDB", code)
     }
   }
   if !hasCN || !hasPrivate {
@@ -617,8 +621,19 @@ func validateMMDB(path string) error {
     return errors.New("ASN MMDB metadata is invalid")
   }
   count := 0
-  for range reader.Networks() { count++ }
-  if count == 0 { return errors.New("MMDB contains no networks") }
+  for network := range reader.Networks() {
+    var record geoip2.ASN
+    if err := network.Decode(&record); err != nil {
+      return fmt.Errorf("decode ASN network %s: %w", network.Prefix(), err)
+    }
+    if record.AutonomousSystemNumber == 0 {
+      return fmt.Errorf("ASN network %s has no autonomous system number", network.Prefix())
+    }
+    count++
+  }
+  if count == 0 {
+    return errors.New("MMDB contains no networks")
+  }
   return nil
 }
 
