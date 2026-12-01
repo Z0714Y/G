@@ -100,11 +100,7 @@
       "action": "output",
       "args": {
         "outputDir": "./output",
-        "outputName": "cn.mmdb",
-        "wantedList": [
-          "cn",
-          "private"
-        ]
+        "outputName": "cn.mmdb"
       }
     }
   ]
