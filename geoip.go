@@ -863,7 +863,7 @@ func writeSummary(result buildResult) {
     fmt.Fprintf(file, "| Merged 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(file, "| 特殊网段数量 written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(file, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-    fmt.Fprintf(file, "\n最终 cn.mmdb 大小：%d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
+    fmt.Fprintf(file, "\n最终 cn.mmdb 大小：%d 字节（%.1f KiB）\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
   fmt.Fprintln(file, "\n### 数据来源明细")
   fmt.Fprintln(file, "| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 无效条目 |")
