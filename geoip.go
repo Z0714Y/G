@@ -166,9 +166,6 @@ func buildCN(sources *[]sourceResult) databaseResult {
   if err := json.Unmarshal(data, &config); err != nil { return fail(err) }
   inputs, ok := config["input"].([]any)
   if !ok { return fail(errors.New("config.json: input must be an array")) }
-  output, err := countryOutputConfig(config)
-  if err != nil { return fail(err) }
-
   paths := [3]string{
     "geolite2/GeoLite2-Country-Locations-en.csv",
     "geolite2/GeoLite2-Country-Blocks-IPv4.csv",
