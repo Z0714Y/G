@@ -164,13 +164,6 @@ func buildCN(sources *[]sourceResult) databaseResult {
   if err != nil { return fail(err) }
   var config map[string]any
   if err := json.Unmarshal(data, &config); err != nil { return fail(err) }
-  merge, ok := config["mergeMaxMindCN"].(bool)
-  if !ok { return fail(errors.New("config.json: mergeMaxMindCN must be a boolean")) }
-  if merge {
-    if err := extractCountryCSV(filepath.Join(privateDir, "GeoLite2-Country-CSV.zip")); err != nil {
-      return fail(fmt.Errorf("Country CSV: %w", err))
-    }
-  }
   inputs, ok := config["input"].([]any)
   if !ok { return fail(errors.New("config.json: input must be an array")) }
   output, err := countryOutputConfig(config)
@@ -186,6 +179,17 @@ func buildCN(sources *[]sourceResult) databaseResult {
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
     if !ok { return fail(fmt.Errorf("config input %d is invalid", i)) }
+    enabled, ok := entry["enabled"].(bool)
+    if !ok { return fail(fmt.Errorf("config input %d: enabled must be a boolean", i)) }
+    if !enabled {
+      if entry["type"] == "text" {
+        args, _ := entry["args"].(map[string]any)
+        name, _ := args["mark"].(string)
+        family, _ := args["onlyIPType"].(string)
+        *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"disabled"})
+      }
+      continue
+    }
     args, _ := entry["args"].(map[string]any)
     switch entry["type"] {
     case "maxmindGeoLite2CountryCSV":
@@ -204,13 +208,20 @@ func buildCN(sources *[]sourceResult) databaseResult {
       return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
     }
   }
-  if !hasPrivate || merge && !hasCSV {
-    return fail(errors.New("config.json requires private input and MaxMind CSV when merging is enabled"))
+  if !hasCSV && len(texts) == 0 {
+    return fail(errors.New("config.json has no enabled CN data sources"))
   }
+  if hasCSV {
+    if err := extractCountryCSV(filepath.Join(privateDir, "GeoLite2-Country-CSV.zip")); err != nil {
+      return fail(fmt.Errorf("Country CSV: %w", err))
+    }
+  }
+  output, err = countryOutputConfig(config, hasPrivate)
+  if err != nil { return fail(err) }
 
   builder := new(netipx.IPSetBuilder)
   hasIPv4, hasIPv6 := false, false
-  if merge {
+  if hasCSV {
     count4, count6, unique4, unique6, err := addMaxMindCN(paths, builder)
     if err != nil { return fail(fmt.Errorf("MaxMind CN CSV: %w", err)) }
     stats.MaxMindIPv4, stats.MaxMindIPv6 = count4, count6
@@ -266,11 +277,11 @@ func buildCN(sources *[]sourceResult) databaseResult {
   if !hasIPv4 || !hasIPv6 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%t, IPv6=%t", hasIPv4, hasIPv6)) }
 
   var errStats error
-  *stats, errStats = collectCNStats(builder, stats)
+  *stats, errStats = collectCNStatsWithPrivate(builder, stats, hasPrivate)
   if errStats != nil { return fail(fmt.Errorf("CN range statistics: %w", errStats)) }
   outputPath := filepath.Join(output.OutputDir, output.OutputName)
-  if err := buildCountryMMDB(countryMMDB, outputPath, builder); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
-  if err := validateCountryMMDB(outputPath); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
+  if err := buildCountryMMDBWithPrivate(countryMMDB, outputPath, builder, hasPrivate); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
+  if err := validateCountryMMDBWithPrivate(outputPath, hasPrivate); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   info, err := os.Stat(outputPath)
   if err != nil { return fail(err) }
   stats.FileSize = info.Size()
@@ -281,7 +292,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
 
 type countryOutput struct { OutputDir, OutputName string }
 
-func countryOutputConfig(config map[string]any) (countryOutput, error) {
+func countryOutputConfig(config map[string]any, includePrivate bool) (countryOutput, error) {
   outputs, ok := config["output"].([]any)
   if !ok || len(outputs) != 1 { return countryOutput{}, errors.New("config.json: exactly one output is required") }
   entry, ok := outputs[0].(map[string]any)
@@ -297,7 +308,14 @@ func countryOutputConfig(config map[string]any) (countryOutput, error) {
   if !ok { return countryOutput{}, errors.New("config.json: wantedList is required") }
   selected := map[string]bool{}
   for _, item := range wanted { if value, ok := item.(string); ok { selected[strings.ToLower(value)] = true } }
-  if !selected["cn"] || !selected["private"] || len(selected) != 2 { return countryOutput{}, errors.New("config.json: wantedList must contain only cn and private") }
+  expected := map[string]bool{"cn":true}
+  if includePrivate { expected["private"] = true }
+  if len(selected) != len(expected) {
+    return countryOutput{}, errors.New("config.json: wantedList does not match enabled input types")
+  }
+  for item := range expected {
+    if !selected[item] { return countryOutput{}, errors.New("config.json: wantedList does not match enabled input types") }
+  }
   return countryOutput{OutputDir:dir, OutputName:name}, nil
 }
 
@@ -416,25 +434,30 @@ func parsePrefix(line string) (netip.Prefix, error) {
 }
 
 func collectCNStats(builder *netipx.IPSetBuilder, stats *cnBuildStats) (cnBuildStats, error) {
+  return collectCNStatsWithPrivate(builder, stats, true)
+}
+
+func collectCNStatsWithPrivate(builder *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) (cnBuildStats, error) {
   merged, err := builder.IPSet()
   if err != nil { return *stats, err }
   merged4, merged6 := countPrefixFamilies(merged.Prefixes())
   stats.MergedIPv4, stats.MergedIPv6 = merged4, merged6
 
-  private, err := privateIPSet()
-  if err != nil { return *stats, err }
-  privatePrefixes := private.Prefixes()
-  stats.PrivateIPv4, stats.PrivateIPv6 = countPrefixFamilies(privatePrefixes)
-  for _, prefix := range merged.Prefixes() {
-    for _, reserved := range privatePrefixes {
-      if prefixOverlaps(prefix, reserved) {
-        if prefix.Addr().Is4() { stats.PrivateOverlapIPv4++ } else { stats.PrivateOverlapIPv6++ }
-        break
+  if includePrivate {
+    private, err := privateIPSet()
+    if err != nil { return *stats, err }
+    privatePrefixes := private.Prefixes()
+    stats.PrivateIPv4, stats.PrivateIPv6 = countPrefixFamilies(privatePrefixes)
+    for _, prefix := range merged.Prefixes() {
+      for _, reserved := range privatePrefixes {
+        if prefixOverlaps(prefix, reserved) {
+          if prefix.Addr().Is4() { stats.PrivateOverlapIPv4++ } else { stats.PrivateOverlapIPv6++ }
+          break
+        }
       }
     }
+    builder.RemoveSet(private)
   }
-
-  builder.RemoveSet(private)
   final, err := builder.IPSet()
   if err != nil { return *stats, err }
   stats.FinalIPv4, stats.FinalIPv6 = countPrefixFamilies(final.Prefixes())
@@ -465,6 +488,10 @@ func prefixOverlaps(a, b netip.Prefix) bool {
 
 // --- CN MMDB 写入与校验 ---
 func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuilder) error {
+  return buildCountryMMDBWithPrivate(sourcePath, outputPath, cnBuilder, true)
+}
+
+func buildCountryMMDBWithPrivate(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
   defer source.Close()
@@ -479,7 +506,7 @@ func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuil
 
   privateSet, err := privateIPSet()
   if err != nil { return err }
-  cnBuilder.RemoveSet(privateSet)
+  if includePrivate { cnBuilder.RemoveSet(privateSet) }
   cnSet, err := cnBuilder.IPSet()
   if err != nil { return err }
   cnPrefixes := cnSet.Prefixes()
@@ -497,9 +524,11 @@ func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuil
   for _, prefix := range cnPrefixes {
     if err := writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil { return err }
   }
-  privateRecord := mmdbtype.Map{"country":mmdbtype.Map{"iso_code":mmdbtype.String("PRIVATE")}}
-  for _, prefix := range privateSet.Prefixes() {
-    if err := writer.Insert(netipx.PrefixIPNet(prefix), privateRecord); err != nil { return err }
+  if includePrivate {
+    privateRecord := mmdbtype.Map{"country":mmdbtype.Map{"iso_code":mmdbtype.String("PRIVATE")}}
+    for _, prefix := range privateSet.Prefixes() {
+      if err := writer.Insert(netipx.PrefixIPNet(prefix), privateRecord); err != nil { return err }
+    }
   }
   if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil { return err }
   temp := outputPath + ".tmp"
@@ -585,6 +614,10 @@ var privateCIDRs = []string{
 }
 
 func validateCountryMMDB(path string) error {
+  return validateCountryMMDBWithPrivate(path, true)
+}
+
+func validateCountryMMDBWithPrivate(path string, includePrivate bool) error {
   reader, err := maxminddb.Open(path)
   if err != nil { return err }
   defer reader.Close()
@@ -606,8 +639,8 @@ func validateCountryMMDB(path string) error {
       return fmt.Errorf("unexpected country code %q in CN MMDB", code)
     }
   }
-  if !hasCN || !hasPrivate {
-    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, PRIVATE=%t", hasCN, hasPrivate)
+  if !hasCN || includePrivate && !hasPrivate || !includePrivate && hasPrivate {
+    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, PRIVATE=%t, expected PRIVATE=%t", hasCN, hasPrivate, includePrivate)
   }
   return nil
 }
