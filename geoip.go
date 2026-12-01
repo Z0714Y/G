@@ -158,7 +158,8 @@ func run() error {
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
 func buildCN(sources *[]sourceResult) databaseResult {
-  fail := func(err error) databaseResult { return databaseResult{Error: err.Error()} }
+  stats := new(cnBuildStats)
+  fail := func(err error) databaseResult { return databaseResult{Error: err.Error(), Stats:stats} }
   privateDir := filepath.Join("private", "Maxmind")
   countryMMDB := filepath.Join(privateDir, "Country.mmdb")
   if err := verifyFile(countryMMDB); err != nil { return fail(err) }
@@ -212,7 +213,6 @@ func buildCN(sources *[]sourceResult) databaseResult {
   }
 
   builder := new(netipx.IPSetBuilder)
-  stats := new(cnBuildStats)
   hasIPv4, hasIPv6 := false, false
   if merge {
     count4, count6, unique4, unique6, err := addMaxMindCN(paths, builder)
@@ -259,7 +259,6 @@ func buildCN(sources *[]sourceResult) databaseResult {
       continue
     }
     *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid})
-    stats.InputIPv4 += 0
     if family == "ipv4" {
       hasIPv4 = true
       stats.InputIPv4 += parsed.Valid
