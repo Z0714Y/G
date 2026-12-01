@@ -1046,8 +1046,8 @@ func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string
   }
 
   fmt.Fprintln(&report, "\n## 数据来源明细")
-  fmt.Fprintln(&report, "\n| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 无效条目 |")
-  fmt.Fprintln(&report, "|---|---|---|---:|---:|---:|")
+  fmt.Fprintln(&report, "\n| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 来源内重复 | 跨来源重复 | 重叠网段 | 无效条目 |")
+  fmt.Fprintln(&report, "|---|---|---|---:|---:|---:|---:|---:|---:|")
   for _, source := range result.Sources {
     name := strings.ReplaceAll(source.Name, "|", "\\|")
     family := source.Family
