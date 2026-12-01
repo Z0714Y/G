@@ -1229,7 +1229,7 @@ func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
     if cumulative == 0 && daily > legacyDailyMax[releaseDate] {
       legacyDailyMax[releaseDate] = daily
     }
-    if cumulative > cumulativeMax || cumulative == cumulativeMax && releaseDate > cumulativeDate {
+    if cumulative > 0 && (cumulative > cumulativeMax || cumulative == cumulativeMax && releaseDate > cumulativeDate) {
       cumulativeMax, cumulativeDate = cumulative, releaseDate
     }
   }
