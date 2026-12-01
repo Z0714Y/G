@@ -1251,7 +1251,7 @@ func updateToolchain() error {
   }
 
   if err := updateActionReferences(&report); err != nil {
-    return err
+    fmt.Fprintf(&report, "- Status: update failed; existing workflow references retained\n- Reason: %v\n", err)
   }
   currentGo := runtimeVersion()
   fmt.Fprintf(&report, "\n### Go toolchain\n- Previous: %s\n- Current: %s\n", oldGo, currentGo)
@@ -1262,7 +1262,7 @@ func updateToolchain() error {
   }
 
   reportText := report.String()
-  fmt.Printf("Toolchain update report:\\n%s", reportText)
+  fmt.Printf("Toolchain update report:\n%s", reportText)
   if err := writeToolchainSummary(reportText); err != nil {
     return err
   }
