@@ -538,6 +538,53 @@ func TestValidateOutputConfigByDatabase(t *testing.T) {
   }
 }
 
+
+func TestFetchHTTPRetriesTransientStatus(t *testing.T) {
+  attempts := 0
+  server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    attempts++
+    if attempts < 2 {
+      http.Error(w, "temporary failure", http.StatusBadGateway)
+      return
+    }
+    _, _ = w.Write([]byte("ok"))
+  }))
+  defer server.Close()
+
+  oldClient := client
+  client = server.Client()
+  defer func() { client = oldClient }()
+
+  body, status, err := fetchHTTP(server.URL, "", nil, 1024)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if status != http.StatusOK || string(body) != "ok" || attempts != 2 {
+    t.Fatalf("status=%d body=%q attempts=%d", status, body, attempts)
+  }
+}
+
+func TestFetchHTTPDoesNotRetryClientError(t *testing.T) {
+  attempts := 0
+  server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    attempts++
+    http.Error(w, "not found", http.StatusNotFound)
+  }))
+  defer server.Close()
+
+  oldClient := client
+  client = server.Client()
+  defer func() { client = oldClient }()
+
+  _, status, err := fetchHTTP(server.URL, "", nil, 1024)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if status != http.StatusNotFound || attempts != 1 {
+    t.Fatalf("status=%d attempts=%d", status, attempts)
+  }
+}
+
 func TestDownloadPrivateFile(t *testing.T) {
   const token = "test-token"
   server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
