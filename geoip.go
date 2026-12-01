@@ -113,17 +113,17 @@ func run() error {
     return err
   }
   if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("GEODB_SKIP_TOOLCHAIN") != "true" {
-    if err := updateToolchain(); err != nil {
+    if err := toolUp(); err != nil {
       return err
     }
-    if err := runCommand("go", "build", "-o", "output/geodb-runner", "."); err != nil {
+    if err := runCmd("go", "build", "-o", "output/geodb-runner", "."); err != nil {
       return err
     }
-    command := exec.Command("./output/geodb-runner")
-    command.Env = append(os.Environ(), "GEODB_SKIP_TOOLCHAIN=true")
-    command.Stdout = os.Stdout
-    command.Stderr = os.Stderr
-    return command.Run()
+    cmd := exec.Command("./output/geodb-runner")
+    cmd.Env = append(os.Environ(), "GEODB_SKIP_TOOLCHAIN=true")
+    cmd.Stdout = os.Stdout
+    cmd.Stderr = os.Stderr
+    return cmd.Run()
   }
 
   trigger := os.Getenv("GITHUB_EVENT_NAME")
@@ -137,11 +137,11 @@ func run() error {
   wg.Add(2)
   go func() {
     defer wg.Done()
-    result.CN = buildCN(&result.Sources)
+    result.CN = cnBuild(&result.Sources)
   }()
   go func() {
     defer wg.Done()
-    result.ASN = buildASN()
+    result.ASN = asnBuild()
   }()
   wg.Wait()
 
@@ -153,14 +153,14 @@ func run() error {
     return err
   }
 
-  writeSummary(result)
+  sumOut(result)
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
 
   if !result.CN.Success && !result.ASN.Success {
     return errors.New("both database builds failed")
   }
   if os.Getenv("GITHUB_ACTIONS") == "true" {
-    if err := publishDatabases(result); err != nil {
+    if err := publish(result); err != nil {
       return fmt.Errorf("publication: %w", err)
     }
   }
@@ -168,13 +168,13 @@ func run() error {
 }
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
-// buildCN 汇总已启用的中国 IP 数据源，统计网段并构建、校验最终数据库。
-func buildCN(sources *[]sourceResult) databaseResult {
+// cnBuild 汇总已启用的中国 IP 数据源，统计网段并构建、校验最终数据库。
+func cnBuild(sources *[]sourceResult) databaseResult {
   stats := new(cnBuildStats)
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error(), Stats:stats} }
-  privateDir := filepath.Join("private", "Maxmind")
-  countryMMDB := filepath.Join(privateDir, "Country.mmdb")
-  if err := verifyFile(countryMMDB); err != nil { return fail(err) }
+  privDir := filepath.Join("private", "Maxmind")
+  cnDB := filepath.Join(privDir, "Country.mmdb")
+  if err := chkFile(cnDB); err != nil { return fail(err) }
 
   data, err := os.ReadFile("config.json")
   if err != nil { return fail(err) }
@@ -188,7 +188,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
     "geolite2/GeoLite2-Country-Blocks-IPv6.csv",
   }
   texts := make([]map[string]any, 0, len(inputs))
-  hasCSV, hasPrivate := false, false
+  hasCSV, hasPriv := false, false
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
     if !ok { return fail(fmt.Errorf("config input %d is invalid", i)) }
@@ -226,7 +226,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
       texts = append(texts, entry)
     case "private":
       if entry["action"] != "add" { return fail(errors.New("private input action must be add")) }
-      hasPrivate = true
+      hasPriv = true
     default:
       return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
     }
@@ -235,31 +235,31 @@ func buildCN(sources *[]sourceResult) databaseResult {
     return fail(errors.New("config.json has no enabled CN data sources"))
   }
   if hasCSV {
-    if err := extractCountryCSV(filepath.Join(privateDir, "GeoLite2-Country-CSV.zip")); err != nil {
+    if err := extCSV(filepath.Join(privDir, "GeoLite2-Country-CSV.zip")); err != nil {
       return fail(fmt.Errorf("Country CSV: %w", err))
     }
   }
-  output, err := countryOutputConfig(config)
+  output, err := outCfg(config)
   if err != nil { return fail(err) }
 
-  builder := new(netipx.IPSetBuilder)
-  hasIPv4, hasIPv6 := false, false
+  bld := new(netipx.IPSetBuilder)
+  has4, has6 := false, false
   prior4, prior6 := make([]netip.Prefix, 0), make([]netip.Prefix, 0)
-  sourceUnique4, sourceUnique6 := 0, 0
+  uniq4, uniq6 := 0, 0
   if hasCSV {
-    count4, count6, unique4, unique6, err := addMaxMindCN(paths, builder)
+    count4, count6, unique4, unique6, err := mmCN(paths, bld)
     if err != nil { return fail(fmt.Errorf("MaxMind CN CSV: %w", err)) }
     stats.MaxMindIPv4, stats.MaxMindIPv6 = count4, count6
     stats.InputIPv4 += count4
     stats.InputIPv6 += count6
-    hasIPv4, hasIPv6 = count4 > 0, count6 > 0
-    maxSet, setErr := builder.IPSet()
+    has4, has6 = count4 > 0, count6 > 0
+    maxSet, setErr := bld.IPSet()
     if setErr != nil { return fail(setErr) }
-    for _, prefix := range maxSet.Prefixes() {
-      if prefix.Addr().Is4() { prior4 = append(prior4, prefix) } else { prior6 = append(prior6, prefix) }
+    for _, pfx := range maxSet.Prefixes() {
+      if pfx.Addr().Is4() { prior4 = append(prior4, pfx) } else { prior6 = append(prior6, pfx) }
     }
-    sourceUnique4 += unique4
-    sourceUnique6 += unique6
+    uniq4 += unique4
+    uniq6 += unique6
     *sources = append(*sources,
       sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4", Status:"success", Count:count4, Unique:unique4},
       sourceResult{Name:"MaxMind GeoLite2", Family:"ipv6", Status:"success", Count:count6, Unique:unique6},
@@ -279,7 +279,7 @@ func buildCN(sources *[]sourceResult) databaseResult {
       defer wg.Done()
       sem <- struct{}{}
       defer func(){ <-sem }()
-      fetched[i].body, fetched[i].err = fetchText(uri)
+      fetched[i].body, fetched[i].err = getTxt(uri)
     }(i, uri)
   }
   wg.Wait()
@@ -294,20 +294,20 @@ func buildCN(sources *[]sourceResult) databaseResult {
       *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[i].err.Error()})
       continue
     }
-    parsed, err := addTextRanges(builder, fetched[i].body, family)
+    parsed, err := txtIP(bld, fetched[i].body, family)
     if err == nil {
-      previous := prior4
-      if family == "ipv6" { previous = prior6 }
-      parsed.CrossDup, parsed.Overlap = compareSourcePrefixes(parsed.Prefixes, previous)
+      prev := prior4
+      if family == "ipv6" { prev = prior6 }
+      parsed.CrossDup, parsed.Overlap = cmpIP(parsed.Prefixes, prev)
       if family == "ipv4" {
         stats.CrossDuplicateIPv4 += parsed.CrossDup
         stats.OverlapIPv4 += parsed.Overlap
-        sourceUnique4 += parsed.Unique
+        uniq4 += parsed.Unique
         prior4 = append(prior4, parsed.Prefixes...)
       } else {
         stats.CrossDuplicateIPv6 += parsed.CrossDup
         stats.OverlapIPv6 += parsed.Overlap
-        sourceUnique6 += parsed.Unique
+        uniq6 += parsed.Unique
         prior6 = append(prior6, parsed.Prefixes...)
       }
     }
@@ -317,34 +317,34 @@ func buildCN(sources *[]sourceResult) databaseResult {
     }
     *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Duplicates:parsed.Duplicates, CrossDup:parsed.CrossDup, Overlap:parsed.Overlap})
     if family == "ipv4" {
-      hasIPv4 = true
+      has4 = true
       stats.InputIPv4 += parsed.Valid
     } else if family == "ipv6" {
-      hasIPv6 = true
+      has6 = true
       stats.InputIPv6 += parsed.Valid
     }
   }
-  if !hasIPv4 || !hasIPv6 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%t, IPv6=%t", hasIPv4, hasIPv6)) }
+  if !has4 || !has6 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%t, IPv6=%t", has4, has6)) }
 
   var errStats error
-  *stats, errStats = collectCNStatsWithPrivate(builder, stats, hasPrivate)
-  stats.AggregationIPv4 = maxInt(0, sourceUnique4-stats.MergedIPv4-stats.CrossDuplicateIPv4)
-  stats.AggregationIPv6 = maxInt(0, sourceUnique6-stats.MergedIPv6-stats.CrossDuplicateIPv6)
+  *stats, errStats = cnPriv(bld, stats, hasPriv)
+  stats.AggregationIPv4 = maxInt(0, uniq4-stats.MergedIPv4-stats.CrossDuplicateIPv4)
+  stats.AggregationIPv6 = maxInt(0, uniq6-stats.MergedIPv6-stats.CrossDuplicateIPv6)
   if errStats != nil { return fail(fmt.Errorf("CN range statistics: %w", errStats)) }
-  outputPath := filepath.Join(output.OutputDir, output.OutputName)
-  if err := buildCountryMMDBWithPrivate(countryMMDB, outputPath, builder, hasPrivate); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
-  if err := validateCountryMMDBWithPrivate(outputPath, hasPrivate); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
-  info, err := os.Stat(outputPath)
+  out := filepath.Join(output.OutputDir, output.OutputName)
+  if err := mkPriv(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
+  if err := valPriv(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
+  info, err := os.Stat(out)
   if err != nil { return fail(err) }
-  hash, err := hashFile(outputPath)
+  hash, err := fileSum(out)
   if err != nil { return fail(err) }
-  return databaseResult{Success:true, Path:outputPath, SHA256:hash, Stats:stats, Size:info.Size()}
+  return databaseResult{Success:true, Path:out, SHA256:hash, Stats:stats, Size:info.Size()}
 }
 
 type countryOutput struct { OutputDir, OutputName string }
 
-// countryOutputConfig 校验输出配置，确保结果只能写入预期的 output/cn.mmdb。
-func countryOutputConfig(config map[string]any) (countryOutput, error) {
+// outCfg 校验输出配置，确保结果只能写入预期的 output/cn.mmdb。
+func outCfg(config map[string]any) (countryOutput, error) {
   outputs, ok := config["output"].([]any)
   if !ok || len(outputs) != 1 { return countryOutput{}, errors.New("config.json: exactly one output is required") }
   entry, ok := outputs[0].(map[string]any)
@@ -360,8 +360,8 @@ func countryOutputConfig(config map[string]any) (countryOutput, error) {
 }
 
 // --- MaxMind CSV 与 IP 网段解析 ---
-// addMaxMindCN 根据位置 ID 查找国家代码，仅将中国的 IPv4 和 IPv6 网段加入集合。
-func addMaxMindCN(paths [3]string, builder *netipx.IPSetBuilder) (int, int, int, int, error) {
+// mmCN 根据位置 ID 查找国家代码，仅将中国的 IPv4 和 IPv6 网段加入集合。
+func mmCN(paths [3]string, bld *netipx.IPSetBuilder) (int, int, int, int, error) {
   file, err := os.Open(paths[0])
   if err != nil { return 0, 0, 0, 0, err }
   reader := csv.NewReader(file)
@@ -379,21 +379,21 @@ func addMaxMindCN(paths [3]string, builder *netipx.IPSetBuilder) (int, int, int,
   if err := file.Close(); err != nil { return 0, 0, 0, 0, err }
   if len(countries) == 0 { return 0, 0, 0, 0, errors.New("empty country locations") }
   builder4, builder6 := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
-  count4, err := addMaxMindBlocks(paths[1], "ipv4", countries, builder4)
+  count4, err := mmBlk(paths[1], "ipv4", countries, builder4)
   if err != nil { return count4, 0, 0, 0, err }
-  count6, err := addMaxMindBlocks(paths[2], "ipv6", countries, builder6)
+  count6, err := mmBlk(paths[2], "ipv6", countries, builder6)
   if err != nil { return count4, count6, 0, 0, err }
   if count4+count6 == 0 { return 0, 0, 0, 0, errors.New("no CN ranges in MaxMind CSV") }
   set4, err := builder4.IPSet()
   if err != nil { return count4, count6, 0, 0, err }
   set6, err := builder6.IPSet()
   if err != nil { return count4, count6, 0, 0, err }
-  builder.AddSet(set4)
-  builder.AddSet(set6)
+  bld.AddSet(set4)
+  bld.AddSet(set6)
   return count4, count6, len(set4.Prefixes()), len(set6.Prefixes()), nil
 }
 
-func addMaxMindBlocks(path, family string, countries map[string]string, builder *netipx.IPSetBuilder) (int, error) {
+func mmBlk(path, family string, countries map[string]string, bld *netipx.IPSetBuilder) (int, error) {
   file, err := os.Open(path)
   if err != nil { return 0, err }
   defer file.Close()
@@ -409,17 +409,17 @@ func addMaxMindBlocks(path, family string, countries map[string]string, builder 
     code := ""
     for _, id := range row[1:4] { if value := countries[strings.TrimSpace(id)]; value != "" { code = value; break } }
     if code != "CN" { continue }
-    prefix, err := parsePrefix(row[0])
+    pfx, err := parsePrefix(row[0])
     if err != nil { return count, fmt.Errorf("invalid %s prefix %q: %w", family, row[0], err) }
-    if family == "ipv4" && !prefix.Addr().Is4() || family == "ipv6" && !prefix.Addr().Is6() { return count, fmt.Errorf("unexpected address family: %s", prefix) }
-    builder.AddPrefix(prefix)
+    if family == "ipv4" && !pfx.Addr().Is4() || family == "ipv6" && !pfx.Addr().Is6() { return count, fmt.Errorf("unexpected address family: %s", pfx) }
+    bld.AddPrefix(pfx)
     count++
   }
   return count, nil
 }
 
-// addTextRanges 解析单个文本源，并统计无效项、重复项及规范化后的网段。
-func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (rangeStats, error) {
+// txtIP 解析单个文本源，并统计无效项、重复项及规范化后的网段。
+func txtIP(bld *netipx.IPSetBuilder, data []byte, family string) (rangeStats, error) {
   if family != "ipv4" && family != "ipv6" {
     return rangeStats{}, fmt.Errorf("unsupported IP family %q", family)
   }
@@ -432,17 +432,17 @@ func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (ra
     if line == "" || strings.HasPrefix(line, "#") {
       continue
     }
-    prefix, err := parsePrefix(line)
+    pfx, err := parsePrefix(line)
     if err != nil {
       stats.Invalid++
       continue
     }
-    if family == "ipv4" && !prefix.Addr().Is4() || family == "ipv6" && !prefix.Addr().Is6() {
+    if family == "ipv4" && !pfx.Addr().Is4() || family == "ipv6" && !pfx.Addr().Is6() {
       stats.Invalid++
       continue
     }
-    if _, exists := seen[prefix]; exists { stats.Duplicates++ } else { seen[prefix] = struct{}{} }
-    source.AddPrefix(prefix)
+    if _, exists := seen[pfx]; exists { stats.Duplicates++ } else { seen[pfx] = struct{}{} }
+    source.AddPrefix(pfx)
     stats.Valid++
   }
   if stats.Valid == 0 {
@@ -457,17 +457,17 @@ func addTextRanges(builder *netipx.IPSetBuilder, data []byte, family string) (ra
   if stats.Invalid > 3 && stats.Invalid*20 > stats.Valid {
     return stats, fmt.Errorf("too many invalid lines: %d valid, %d invalid", stats.Valid, stats.Invalid)
   }
-  builder.AddSet(set)
+  bld.AddSet(set)
   return stats, nil
 }
 
-func compareSourcePrefixes(current, previous []netip.Prefix) (int, int) {
+func cmpIP(curr, prev []netip.Prefix) (int, int) {
   exact, overlap := 0, 0
-  for _, prefix := range current {
+  for _, pfx := range curr {
     foundExact, foundOverlap := false, false
-    for _, old := range previous {
-      if !prefixOverlaps(prefix, old) { continue }
-      if prefix == old { foundExact = true } else { foundOverlap = true }
+    for _, old := range prev {
+      if !ovlIP(pfx, old) { continue }
+      if pfx == old { foundExact = true } else { foundOverlap = true }
     }
     if foundExact { exact++ } else if foundOverlap { overlap++ }
   }
@@ -484,81 +484,81 @@ func parsePrefix(line string) (netip.Prefix, error) {
   line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
   if i := strings.Index(line, "#"); i >= 0 { line = strings.TrimSpace(line[:i]) }
   if line == "" { return netip.Prefix{}, errors.New("empty prefix") }
-  prefix, err := netip.ParsePrefix(line)
+  pfx, err := netip.ParsePrefix(line)
   if err != nil {
     address, addressErr := netip.ParseAddr(line)
     if addressErr != nil { return netip.Prefix{}, err }
-    prefix = netip.PrefixFrom(address, address.BitLen())
+    pfx = netip.PrefixFrom(address, address.BitLen())
   }
   // 将 IPv4 映射 IPv6 地址转换为原生 IPv4，确保相同网段能够正确去重。
-  if prefix.Addr().Is4In6() {
-    if prefix.Bits() < 96 { return netip.Prefix{}, errors.New("invalid IPv4-mapped prefix") }
-    prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+  if pfx.Addr().Is4In6() {
+    if pfx.Bits() < 96 { return netip.Prefix{}, errors.New("invalid IPv4-mapped prefix") }
+    pfx = netip.PrefixFrom(pfx.Addr().Unmap(), pfx.Bits()-96)
   }
-  return prefix.Masked(), nil
+  return pfx.Masked(), nil
 }
 
-func collectCNStats(builder *netipx.IPSetBuilder, stats *cnBuildStats) (cnBuildStats, error) {
-  return collectCNStatsWithPrivate(builder, stats, true)
+func cnStat(bld *netipx.IPSetBuilder, stats *cnBuildStats) (cnBuildStats, error) {
+  return cnPriv(bld, stats, true)
 }
 
-// collectCNStatsWithPrivate 统计合并后的网段；按配置决定是否剔除私有及保留地址段，再计算最终数量。
-func collectCNStatsWithPrivate(builder *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) (cnBuildStats, error) {
-  merged, err := builder.IPSet()
+// cnPriv 统计合并后的网段；按配置决定是否剔除私有及保留地址段，再计算最终数量。
+func cnPriv(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) (cnBuildStats, error) {
+  merged, err := bld.IPSet()
   if err != nil { return *stats, err }
-  merged4, merged6 := countPrefixFamilies(merged.Prefixes())
+  merged4, merged6 := cntFam(merged.Prefixes())
   stats.MergedIPv4, stats.MergedIPv6 = merged4, merged6
 
   if includePrivate {
-    private, err := privateIPSet()
+    private, err := privIP()
     if err != nil { return *stats, err }
     privatePrefixes := private.Prefixes()
-    stats.PrivateIPv4, stats.PrivateIPv6 = countPrefixFamilies(privatePrefixes)
-    for _, prefix := range merged.Prefixes() {
+    stats.PrivateIPv4, stats.PrivateIPv6 = cntFam(privatePrefixes)
+    for _, pfx := range merged.Prefixes() {
       for _, reserved := range privatePrefixes {
-        if prefixOverlaps(prefix, reserved) {
-          if prefix.Addr().Is4() { stats.PrivateOverlapIPv4++ } else { stats.PrivateOverlapIPv6++ }
+        if ovlIP(pfx, reserved) {
+          if pfx.Addr().Is4() { stats.PrivateOverlapIPv4++ } else { stats.PrivateOverlapIPv6++ }
           break
         }
       }
     }
-    builder.RemoveSet(private)
+    bld.RemoveSet(private)
   }
-  final, err := builder.IPSet()
+  final, err := bld.IPSet()
   if err != nil { return *stats, err }
-  stats.FinalIPv4, stats.FinalIPv6 = countPrefixFamilies(final.Prefixes())
+  stats.FinalIPv4, stats.FinalIPv6 = cntFam(final.Prefixes())
   return *stats, nil
 }
 
-func privateIPSet() (*netipx.IPSet, error) {
-  builder := new(netipx.IPSetBuilder)
+func privIP() (*netipx.IPSet, error) {
+  bld := new(netipx.IPSetBuilder)
   for _, value := range privateCIDRs {
-    prefix, err := netip.ParsePrefix(value)
+    pfx, err := netip.ParsePrefix(value)
     if err != nil { return nil, err }
-    builder.AddPrefix(prefix)
+    bld.AddPrefix(pfx)
   }
-  return builder.IPSet()
+  return bld.IPSet()
 }
 
-func countPrefixFamilies(prefixes []netip.Prefix) (int, int) {
+func cntFam(prefixes []netip.Prefix) (int, int) {
   ipv4, ipv6 := 0, 0
-  for _, prefix := range prefixes {
-    if prefix.Addr().Is4() { ipv4++ } else { ipv6++ }
+  for _, pfx := range prefixes {
+    if pfx.Addr().Is4() { ipv4++ } else { ipv6++ }
   }
   return ipv4, ipv6
 }
 
-func prefixOverlaps(a, b netip.Prefix) bool {
+func ovlIP(a, b netip.Prefix) bool {
   return a.Contains(b.Addr()) || b.Contains(a.Addr())
 }
 
 // --- CN MMDB 写入与校验 ---
-func buildCountryMMDB(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuilder) error {
-  return buildCountryMMDBWithPrivate(sourcePath, outputPath, cnBuilder, true)
+func mkCN(sourcePath, out string, cnBuilder *netipx.IPSetBuilder) error {
+  return mkPriv(sourcePath, out, cnBuilder, true)
 }
 
-// buildCountryMMDBWithPrivate 保留源数据库的国家信息结构，并将网络记录替换为处理后的中国 IP 网段。
-func buildCountryMMDBWithPrivate(sourcePath, outputPath string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
+// mkPriv 保留源数据库的国家信息结构，并将网络记录替换为处理后的中国 IP 网段。
+func mkPriv(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
   defer source.Close()
@@ -568,10 +568,10 @@ func buildCountryMMDBWithPrivate(sourcePath, outputPath string, cnBuilder *netip
   }
   epoch := int64(source.Metadata.BuildEpoch)
   if epoch <= 0 { return errors.New("Country.mmdb has invalid build epoch") }
-  record, err := findCNRecord(source)
+  record, err := findCN(source)
   if err != nil { return err }
 
-  privateSet, err := privateIPSet()
+  privateSet, err := privIP()
   if err != nil { return err }
   if includePrivate { cnBuilder.RemoveSet(privateSet) }
   cnSet, err := cnBuilder.IPSet()
@@ -588,27 +588,27 @@ func buildCountryMMDBWithPrivate(sourcePath, outputPath string, cnBuilder *netip
     IncludeReservedNetworks:true,
   })
   if err != nil { return err }
-  for _, prefix := range cnPrefixes {
-    if err := writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil { return err }
+  for _, pfx := range cnPrefixes {
+    if err := writer.Insert(netipx.PrefixIPNet(pfx), record); err != nil { return err }
   }
   if includePrivate {
     privateRecord := mmdbtype.Map{"country":mmdbtype.Map{"iso_code":mmdbtype.String("PRIVATE")}}
-    for _, prefix := range privateSet.Prefixes() {
-      if err := writer.Insert(netipx.PrefixIPNet(prefix), privateRecord); err != nil { return err }
+    for _, pfx := range privateSet.Prefixes() {
+      if err := writer.Insert(netipx.PrefixIPNet(pfx), privateRecord); err != nil { return err }
     }
   }
-  if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil { return err }
-  temp := outputPath + ".tmp"
+  if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil { return err }
+  temp := out + ".tmp"
   file, err := os.Create(temp)
   if err != nil { return err }
   _, writeErr := writer.WriteTo(file)
   closeErr := file.Close()
   if writeErr != nil { os.Remove(temp); return writeErr }
   if closeErr != nil { os.Remove(temp); return closeErr }
-  return os.Rename(temp, outputPath)
+  return os.Rename(temp, out)
 }
 
-func findCNRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
+func findCN(source *maxminddb.Reader) (mmdbtype.Map, error) {
   for network := range source.Networks() {
     var record geoip2.Country
     if err := network.Decode(&record); err != nil { return nil, err }
@@ -625,29 +625,29 @@ func findCNRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
     if !strings.EqualFold(strings.TrimSpace(country.ISOCode), "CN") { continue }
     return mmdbtype.Map{
       "continent":mmdbtype.Map{
-        "names":maxMindNames(record.Continent.Names),
+        "names":mmName(record.Continent.Names),
         "code":mmdbtype.String(record.Continent.Code),
         "geoname_id":mmdbtype.Uint32(uint32(record.Continent.GeoNameID)),
       },
-      "country":countryRecord(country),
-      "registered_country":countryRecord(record.RegisteredCountry),
-      "represented_country":representedCountryRecord(record.RepresentedCountry),
+      "country":cnRec(country),
+      "registered_country":cnRec(record.RegisteredCountry),
+      "represented_country":repRec(record.RepresentedCountry),
     }, nil
   }
   return nil, errors.New("Country.mmdb contains no CN record")
 }
 
-func countryRecord(country geoip2.CountryRecord) mmdbtype.Map {
+func cnRec(country geoip2.CountryRecord) mmdbtype.Map {
   return mmdbtype.Map{
-    "names":maxMindNames(country.Names),
+    "names":mmName(country.Names),
     "iso_code":mmdbtype.String(country.ISOCode),
     "geoname_id":mmdbtype.Uint32(uint32(country.GeoNameID)),
     "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),
   }
 }
 
-func representedCountryRecord(country geoip2.RepresentedCountry) mmdbtype.Map {
-  record := countryRecord(geoip2.CountryRecord{
+func repRec(country geoip2.RepresentedCountry) mmdbtype.Map {
+  record := cnRec(geoip2.CountryRecord{
     Names:country.Names,
     ISOCode:country.ISOCode,
     GeoNameID:country.GeoNameID,
@@ -657,7 +657,7 @@ func representedCountryRecord(country geoip2.RepresentedCountry) mmdbtype.Map {
   return record
 }
 
-func maxMindNames(names geoip2.Names) mmdbtype.Map {
+func mmName(names geoip2.Names) mmdbtype.Map {
   return mmdbtype.Map{
     "de":mmdbtype.String(names.German),
     "en":mmdbtype.String(names.English),
@@ -680,12 +680,12 @@ var privateCIDRs = []string{
   "2620:4f:8000::/48","3fff::/20","5f00::/16","fc00::/7","fe80::/10","ff00::/8",
 }
 
-func validateCountryMMDB(path string) error {
-  return validateCountryMMDBWithPrivate(path, true)
+func valCN(path string) error {
+  return valPriv(path, true)
 }
 
-// validateCountryMMDBWithPrivate 检查数据库能否正常读取、必要国家记录是否存在，以及私有网段处理是否符合配置。
-func validateCountryMMDBWithPrivate(path string, includePrivate bool) error {
+// valPriv 检查数据库能否正常读取、必要国家记录是否存在，以及私有网段处理是否符合配置。
+func valPriv(path string, includePrivate bool) error {
   reader, err := maxminddb.Open(path)
   if err != nil { return err }
   defer reader.Close()
@@ -693,7 +693,7 @@ func validateCountryMMDBWithPrivate(path string, includePrivate bool) error {
   if reader.Metadata.DatabaseType != "GeoLite2-Country" || reader.Metadata.BuildEpoch <= 0 {
     return errors.New("CN MMDB metadata is invalid")
   }
-  hasCN, hasPrivate := false, false
+  hasCN, hasPriv := false, false
   for network := range reader.Networks() {
     var record geoip2.Country
     if err := network.Decode(&record); err != nil { return err }
@@ -702,18 +702,18 @@ func validateCountryMMDBWithPrivate(path string, includePrivate bool) error {
     case "CN":
       hasCN = true
     case "PRIVATE":
-      hasPrivate = true
+      hasPriv = true
     default:
       return fmt.Errorf("unexpected country code %q in CN MMDB", code)
     }
   }
-  if !hasCN || includePrivate && !hasPrivate || !includePrivate && hasPrivate {
-    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, PRIVATE=%t, expected PRIVATE=%t", hasCN, hasPrivate, includePrivate)
+  if !hasCN || includePrivate && !hasPriv || !includePrivate && hasPriv {
+    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, PRIVATE=%t, expected PRIVATE=%t", hasCN, hasPriv, includePrivate)
   }
   return nil
 }
 
-func validateMMDB(path string) error {
+func valDB(path string) error {
   reader, err := maxminddb.Open(path)
   if err != nil { return err }
   defer reader.Close()
@@ -739,24 +739,24 @@ func validateMMDB(path string) error {
 }
 
 // --- ASN 数据构建与校验 ---
-// buildASN 独立获取、校验并生成 ASN 数据库，不依赖 CN 数据库构建结果。
-func buildASN() databaseResult {
+// asnBuild 独立获取、校验并生成 ASN 数据库，不依赖 CN 数据库构建结果。
+func asnBuild() databaseResult {
   source := filepath.Join("private", "Maxmind", "ASN.mmdb")
   target := filepath.Join("output", "asn.mmdb")
-  if err := verifyFile(source); err != nil {
+  if err := chkFile(source); err != nil {
     return databaseResult{Error: fmt.Sprintf("ASN.mmdb: %v", err)}
   }
-  if err := copyFile(source, target); err != nil {
+  if err := cpFile(source, target); err != nil {
     return databaseResult{Error: err.Error()}
   }
-  if err := validateMMDB(target); err != nil {
+  if err := valDB(target); err != nil {
     return databaseResult{Error: fmt.Sprintf("asn.mmdb validation: %v", err)}
   }
   info, err := os.Stat(target)
   if err != nil {
     return databaseResult{Error: err.Error()}
   }
-  hash, err := hashFile(target)
+  hash, err := fileSum(target)
   if err != nil {
     return databaseResult{Error: err.Error()}
   }
@@ -764,8 +764,8 @@ func buildASN() databaseResult {
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
-// extractCountryCSV 从下载的压缩包中安全提取构建所需的 GeoLite2 CSV 文件。
-func extractCountryCSV(archivePath string) error {
+// extCSV 从下载的压缩包中安全提取构建所需的 GeoLite2 CSV 文件。
+func extCSV(archivePath string) error {
   archive, err := zip.OpenReader(archivePath)
   if err != nil {
     return err
@@ -827,29 +827,29 @@ func extractCountryCSV(archivePath string) error {
 }
 
 // --- 远程文本源下载与重试 ---
-// fetchText 下载文本数据源，限制响应体大小并在失败时重试；非成功 HTTP 响应不作为有效数据。
-func fetchText(uri string) ([]byte, error) {
+// getTxt 下载文本数据源，限制响应体大小并在失败时重试；非成功 HTTP 响应不作为有效数据。
+func getTxt(uri string) ([]byte, error) {
   if !strings.HasPrefix(uri, "https://") {
     return nil, errors.New("source URL must use HTTPS")
   }
   var lastErr error
-  for attempt := 1; attempt <= maxSourceRetries; attempt++ {
-    request, err := http.NewRequest(http.MethodGet, uri, nil)
+  for try := 1; try <= maxSourceRetries; try++ {
+    req, err := http.NewRequest(http.MethodGet, uri, nil)
     if err != nil {
       return nil, err
     }
-    request.Header.Set("User-Agent", "GeoDB/1.0")
-    response, err := client.Do(request)
+    req.Header.Set("User-Agent", "GeoDB/1.0")
+    resp, err := client.Do(req)
     if err != nil {
       lastErr = err
     } else {
-      body, readErr := io.ReadAll(io.LimitReader(response.Body, maxSourceBytes+1))
-      response.Body.Close()
+      body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSourceBytes+1))
+      resp.Body.Close()
       if readErr != nil {
         lastErr = readErr
       } else if len(body) > maxSourceBytes {
         lastErr = fmt.Errorf("source response exceeds the %d MiB limit", maxSourceBytes/(1<<20))
-      } else if response.StatusCode >= 200 && response.StatusCode < 300 {
+      } else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
         trimmed := bytes.TrimSpace(body)
         lower := bytes.ToLower(trimmed)
         if len(trimmed) == 0 || bytes.HasPrefix(lower, []byte("<!doctype html")) || bytes.HasPrefix(lower, []byte("<html")) {
@@ -857,12 +857,12 @@ func fetchText(uri string) ([]byte, error) {
         }
         return body, nil
       } else {
-        lastErr = fmt.Errorf("HTTP %d", response.StatusCode)
-        if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+        lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+        if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
           return nil, lastErr
         }
-        if response.StatusCode == http.StatusTooManyRequests {
-          retryAfter := response.Header.Get("Retry-After")
+        if resp.StatusCode == http.StatusTooManyRequests {
+          retryAfter := resp.Header.Get("Retry-After")
           delay := time.Duration(0)
           if seconds, parseErr := time.ParseDuration(retryAfter + "s"); parseErr == nil {
             delay = seconds
@@ -878,15 +878,15 @@ func fetchText(uri string) ([]byte, error) {
         }
       }
     }
-    if attempt < maxSourceRetries {
-      time.Sleep(time.Duration(attempt*2) * time.Second)
+    if try < maxSourceRetries {
+      time.Sleep(time.Duration(try*2) * time.Second)
     }
   }
   return nil, lastErr
 }
 
 // --- 通用文件操作与完整性辅助函数 ---
-func verifyFile(path string) error {
+func chkFile(path string) error {
   info, err := os.Stat(path)
   if err != nil {
     return err
@@ -897,7 +897,7 @@ func verifyFile(path string) error {
   return nil
 }
 
-func copyFile(source, target string) error {
+func cpFile(source, target string) error {
   input, err := os.Open(source)
   if err != nil {
     return err
@@ -918,7 +918,7 @@ func copyFile(source, target string) error {
   return closeErr
 }
 
-func hashFile(path string) (string, error) {
+func fileSum(path string) (string, error) {
   file, err := os.Open(path)
   if err != nil {
     return "", err
@@ -932,7 +932,7 @@ func hashFile(path string) (string, error) {
 }
 
 // --- 构建结果摘要输出 ---
-func writeSummary(result buildResult) {
+func sumOut(result buildResult) {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
   if path == "" {
     return
@@ -950,8 +950,8 @@ func writeSummary(result buildResult) {
     status = "Partial Success"
   }
   fmt.Fprintf(file, "## GeoDB build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
-  writeDatabaseSummary(file, "cn.mmdb", result.CN)
-  writeDatabaseSummary(file, "asn.mmdb", result.ASN)
+  dbSum(file, "cn.mmdb", result.CN)
+  dbSum(file, "asn.mmdb", result.ASN)
   successful, skipped, disabled := 0, 0, 0
   for _, source := range result.Sources {
     switch source.Status {
@@ -988,7 +988,7 @@ func writeSummary(result buildResult) {
   }
 }
 
-func renderBuildReport(result buildResult, repository, releaseTag string, updatedFiles []string, now time.Time) string {
+func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string, now time.Time) string {
   var report strings.Builder
   status := "成功"
   if !result.CN.Success && !result.ASN.Success {
@@ -1008,24 +1008,24 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
   now = now.In(time.FixedZone("CST", 8*60*60))
   fmt.Fprintln(&report, "# GeoDB 构建报告")
   fmt.Fprintf(&report, "\n- 构建时间：%s（北京时间）\n- 触发方式：`%s`\n- 构建状态：**%s**\n", now.Format("2006-01-02 15:04:05"), trigger, status)
-  if runID := os.Getenv("GITHUB_RUN_ID"); runID != "" && repository != "" {
+  if runID := os.Getenv("GITHUB_RUN_ID"); runID != "" && repo != "" {
     server := os.Getenv("GITHUB_SERVER_URL")
     if server == "" {
       server = "https://github.com"
     }
-    fmt.Fprintf(&report, "- 工作流运行：[%s](%s/%s/actions/runs/%s)\n", runID, server, repository, runID)
+    fmt.Fprintf(&report, "- 工作流运行：[%s](%s/%s/actions/runs/%s)\n", runID, server, repo, runID)
   }
 
   fmt.Fprintln(&report, "\n## 数据库结果")
-  writeDatabaseReport(&report, "cn.mmdb", result.CN)
-  writeDatabaseReport(&report, "asn.mmdb", result.ASN)
+  dbReport(&report, "cn.mmdb", result.CN)
+  dbReport(&report, "asn.mmdb", result.ASN)
   if len(updatedFiles) > 0 {
     fmt.Fprintf(&report, "\n- 本次更新：%s\n", strings.Join(updatedFiles, ", "))
   } else {
     fmt.Fprintln(&report, "\n- 本次更新：无")
   }
   if releaseTag != "" {
-    fmt.Fprintf(&report, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
+    fmt.Fprintf(&report, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repo, releaseTag)
   } else {
     fmt.Fprintln(&report, "- Release 版本：无")
   }
@@ -1075,7 +1075,7 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
   return report.String()
 }
 
-func writeDatabaseReport(report *strings.Builder, name string, result databaseResult) {
+func dbReport(report *strings.Builder, name string, result databaseResult) {
   status := "失败"
   if result.Success {
     status = "成功"
@@ -1093,7 +1093,7 @@ func writeDatabaseReport(report *strings.Builder, name string, result databaseRe
   fmt.Fprintln(report)
 }
 
-func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
+func dbSum(file *os.File, name string, result databaseResult) {
   status := "Failed"
   if result.Success {
     status = "Success"
@@ -1126,31 +1126,31 @@ type githubRelease struct {
 }
 
 // --- 数据库发布总流程：比对、恢复、提交与发布 ---
-// publishDatabases 只发布构建成功且内容发生变化的数据库，并协调 mmdb 分支与 Release 的内容。
-func publishDatabases(result buildResult) error {
-  repository := os.Getenv("GITHUB_REPOSITORY")
-  if repository == "" || os.Getenv("GH_TOKEN") == "" {
+// publish 只发布构建成功且内容发生变化的数据库，并协调 mmdb 分支与 Release 的内容。
+func publish(result buildResult) error {
+  repo := os.Getenv("GITHUB_REPOSITORY")
+  if repo == "" || os.Getenv("GH_TOKEN") == "" {
     return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
   }
 
-  branchSHA, branchExists, err := currentBranchSHA(repository)
+  branchSHA, branchExists, err := branchSHA(repo)
   if err != nil {
     return err
   }
 
   published := make(map[string][]byte, 2)
-  current := make(map[string][]byte, 2)
+  curr := make(map[string][]byte, 2)
   oldHashes := make(map[string]string, 2)
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-      data, found, err := fetchPublishedDatabase(repository, branchSHA, name)
+      data, found, err := getDB(repo, branchSHA, name)
       if err != nil {
         return err
       }
       if found {
         published[name] = data
-        current[name] = data
-        oldHashes[name] = hashBytes(data)
+        curr[name] = data
+        oldHashes[name] = sumByte(data)
       }
     }
   }
@@ -1171,27 +1171,27 @@ func publishDatabases(result buildResult) error {
     if err != nil {
       return err
     }
-    if hashBytes(data) != item.SHA256 {
+    if sumByte(data) != item.SHA256 {
       return fmt.Errorf("%s changed after validation", name)
     }
     if force || item.SHA256 != oldHashes[name] {
       shouldPublish[name] = true
       releaseFiles = append(releaseFiles, name)
     }
-    current[name] = data
+    curr[name] = data
   }
 
-  releases, err := listReleases(repository)
+  rels, err := rels(repo)
   if err != nil {
     return err
   }
 
   recovered := 0
-  for _, release := range releases {
-    if !release.Draft || !releaseMatches(release, published) {
+  for _, rel := range rels {
+    if !rel.Draft || !relMatch(rel, published) {
       continue
     }
-    if err := publishRelease(repository, release.ID); err != nil {
+    if err := pubRel(repo, rel.ID); err != nil {
       return err
     }
     recovered++
@@ -1201,28 +1201,28 @@ func publishDatabases(result buildResult) error {
   var pendingRelease githubRelease
   hasPendingRelease := false
   if len(releaseFiles) > 0 {
-    pendingRelease, hasPendingRelease = findMatchingDraft(releases, releaseFiles, built)
+    pendingRelease, hasPendingRelease = findDraft(rels, releaseFiles, built)
     if hasPendingRelease {
       releaseTag = pendingRelease.TagName
     } else {
-      releaseTag, err = nextReleaseTag(releases)
+      releaseTag, err = nextTag(rels)
       if err != nil {
         return err
       }
-      notes := releaseNotes(result, releaseFiles)
+      notes := relNote(result, releaseFiles)
       args := []string{"release", "create", releaseTag}
       for _, name := range releaseFiles {
         args = append(args, filepath.Join("output", name))
       }
       args = append(args, "--draft", "--title", releaseTag, "--notes", notes)
-      if _, err := ghCommand(args...); err != nil {
+      if _, err := ghCmd(args...); err != nil {
         return err
       }
-      releases, err = listReleases(repository)
+      rels, err = rels(repo)
       if err != nil {
         return err
       }
-      pendingRelease, hasPendingRelease = findRelease(releases, releaseTag, true)
+      pendingRelease, hasPendingRelease = findRel(rels, releaseTag, true)
       if !hasPendingRelease {
         return fmt.Errorf("draft Release %s was not found after creation", releaseTag)
       }
@@ -1232,18 +1232,18 @@ func publishDatabases(result buildResult) error {
   // 只要有一个数据库需要发布，就同步更新报告，确保报告与本次发布内容一致。
   shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
-    report := renderBuildReport(result, repository, releaseTag, releaseFiles, time.Now())
-    commitSHA, err := createDatabaseCommit(repository, branchSHA, branchExists, current, []byte(report))
+    report := mkReport(result, repo, releaseTag, releaseFiles, time.Now())
+    commitSHA, err := mkCommit(repo, branchSHA, branchExists, curr, []byte(report))
     if err != nil {
       return err
     }
-    if err := updateDatabaseBranch(repository, branchExists, commitSHA); err != nil {
+    if err := pushDB(repo, branchExists, commitSHA); err != nil {
       return err
     }
   }
 
   if hasPendingRelease {
-    if err := publishRelease(repository, pendingRelease.ID); err != nil {
+    if err := pubRel(repo, pendingRelease.ID); err != nil {
       return err
     }
   }
@@ -1253,20 +1253,20 @@ func publishDatabases(result buildResult) error {
     if !shouldPublish[name] {
       continue
     }
-    url := "https://purge.jsdelivr.net/gh/" + repository + "@mmdb/" + name
-    request, err := http.NewRequest(http.MethodGet, url, nil)
+    url := "https://purge.jsdelivr.net/gh/" + repo + "@mmdb/" + name
+    req, err := http.NewRequest(http.MethodGet, url, nil)
     if err != nil {
       cdnFailed = true
       continue
     }
-    response, err := client.Do(request)
+    resp, err := client.Do(req)
     if err != nil {
       cdnFailed = true
       continue
     }
-    io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
-    response.Body.Close()
-    if response.StatusCode < 200 || response.StatusCode >= 300 {
+    io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+    resp.Body.Close()
+    if resp.StatusCode < 200 || resp.StatusCode >= 300 {
       cdnFailed = true
     }
   }
@@ -1281,7 +1281,7 @@ func publishDatabases(result buildResult) error {
       }
       fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n- Recovered pending Releases: %d\n", branchStatus, recovered)
       if releaseTag != "" {
-        fmt.Fprintf(file, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
+        fmt.Fprintf(file, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repo, releaseTag)
       } else {
         fmt.Fprintln(file, "- Release 版本： not created (no database selected for publication)")
       }
@@ -1300,8 +1300,8 @@ func publishDatabases(result buildResult) error {
 }
 
 // --- mmdb 分支读取与数据库文件获取 ---
-func currentBranchSHA(repository string) (string, bool, error) {
-  output, err := ghCommand("api", "repos/"+repository+"/git/ref/heads/mmdb")
+func branchSHA(repo string) (string, bool, error) {
+  output, err := ghCmd("api", "repos/"+repo+"/git/ref/heads/mmdb")
   if err != nil {
     if strings.Contains(string(output), "Not Found") || strings.Contains(string(output), "404") {
       return "", false, nil
@@ -1322,24 +1322,24 @@ func currentBranchSHA(repository string) (string, bool, error) {
   return ref.Object.SHA, true, nil
 }
 
-func fetchPublishedDatabase(repository, branchSHA, name string) ([]byte, bool, error) {
-  url := "https://raw.githubusercontent.com/" + repository + "/" + branchSHA + "/" + name
-  request, err := http.NewRequest(http.MethodGet, url, nil)
+func getDB(repo, branchSHA, name string) ([]byte, bool, error) {
+  url := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
+  req, err := http.NewRequest(http.MethodGet, url, nil)
   if err != nil {
     return nil, false, err
   }
-  response, err := client.Do(request)
+  resp, err := client.Do(req)
   if err != nil {
     return nil, false, err
   }
-  defer response.Body.Close()
-  if response.StatusCode == http.StatusNotFound {
+  defer resp.Body.Close()
+  if resp.StatusCode == http.StatusNotFound {
     return nil, false, nil
   }
-  if response.StatusCode != http.StatusOK {
-    return nil, false, fmt.Errorf("fetch current %s: HTTP %d", name, response.StatusCode)
+  if resp.StatusCode != http.StatusOK {
+    return nil, false, fmt.Errorf("fetch current %s: HTTP %d", name, resp.StatusCode)
   }
-  data, err := io.ReadAll(io.LimitReader(response.Body, 512<<20))
+  data, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
   if err != nil {
     return nil, false, err
   }
@@ -1349,8 +1349,8 @@ func fetchPublishedDatabase(repository, branchSHA, name string) ([]byte, bool, e
   return data, true, nil
 }
 
-// createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit，将本次选中的数据库及构建报告写入提交。
-func createDatabaseCommit(repository, parent string, branchExists bool, databases map[string][]byte, report []byte) (string, error) {
+// mkCommit 依次创建 Git Blob、Tree 和 Commit，将本次选中的数据库及构建报告写入提交。
+func mkCommit(repo, parent string, branchExists bool, databases map[string][]byte, report []byte) (string, error) {
   type treeEntry struct {
     Path string `json:"path"`
     Mode string `json:"mode"`
@@ -1363,7 +1363,7 @@ func createDatabaseCommit(repository, parent string, branchExists bool, database
       "content": base64.StdEncoding.EncodeToString(data),
       "encoding": "base64",
     }
-    output, err := ghAPI(http.MethodPost, "repos/"+repository+"/git/blobs", payload)
+    output, err := apiReq(http.MethodPost, "repos/"+repo+"/git/blobs", payload)
     if err != nil {
       return err
     }
@@ -1394,7 +1394,7 @@ func createDatabaseCommit(repository, parent string, branchExists bool, database
     return "", err
   }
 
-  treeOutput, err := ghAPI(http.MethodPost, "repos/"+repository+"/git/trees", map[string]any{"tree": entries})
+  treeOutput, err := apiReq(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree": entries})
   if err != nil {
     return "", err
   }
@@ -1417,7 +1417,7 @@ func createDatabaseCommit(repository, parent string, branchExists bool, database
   } else {
     payload["parents"] = []string{}
   }
-  commitOutput, err := ghAPI(http.MethodPost, "repos/"+repository+"/git/commits", payload)
+  commitOutput, err := apiReq(http.MethodPost, "repos/"+repo+"/git/commits", payload)
   if err != nil {
     return "", err
   }
@@ -1433,20 +1433,20 @@ func createDatabaseCommit(repository, parent string, branchExists bool, database
   return commit.SHA, nil
 }
 
-func updateDatabaseBranch(repository string, exists bool, newSHA string) error {
+func pushDB(repo string, exists bool, newSHA string) error {
   if exists {
     payload := map[string]any{"sha": newSHA, "force": false}
-    _, err := ghAPI(http.MethodPatch, "repos/"+repository+"/git/refs/heads/mmdb", payload)
+    _, err := apiReq(http.MethodPatch, "repos/"+repo+"/git/refs/heads/mmdb", payload)
     return err
   }
   payload := map[string]string{"ref": "refs/heads/mmdb", "sha": newSHA}
-  _, err := ghAPI(http.MethodPost, "repos/"+repository+"/git/refs", payload)
+  _, err := apiReq(http.MethodPost, "repos/"+repo+"/git/refs", payload)
   return err
 }
 
 // --- Release 查询与版本标签管理 ---
-func listReleases(repository string) ([]githubRelease, error) {
-  output, err := ghCommand("api", "--paginate", "--slurp", "repos/"+repository+"/releases?per_page=100")
+func rels(repo string) ([]githubRelease, error) {
+  output, err := ghCmd("api", "--paginate", "--slurp", "repos/"+repo+"/releases?per_page=100")
   if err != nil {
     return nil, err
   }
@@ -1454,31 +1454,31 @@ func listReleases(repository string) ([]githubRelease, error) {
   if err := json.Unmarshal(output, &pages); err != nil {
     return nil, err
   }
-  releases := make([]githubRelease, 0)
+  rels := make([]githubRelease, 0)
   for _, page := range pages {
     var items []githubRelease
     if err := json.Unmarshal(page, &items); err != nil {
       return nil, err
     }
-    releases = append(releases, items...)
+    rels = append(rels, items...)
   }
-  return releases, nil
+  return rels, nil
 }
 
-func nextReleaseTag(releases []githubRelease) (string, error) {
+func nextTag(rels []githubRelease) (string, error) {
   now := time.Now().In(time.FixedZone("CST", 8*60*60))
-  return nextReleaseTagAt(releases, now), nil
+  return tagAt(rels, now), nil
 }
 
-// nextReleaseTagAt 生成累计序号和当日序号，同时兼容旧版四段式标签。
-func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
+// tagAt 生成累计序号和当日序号，同时兼容旧版四段式标签。
+func tagAt(rels []githubRelease, now time.Time) string {
   date := now.Format("2006.01.02")
   dailyMax := make(map[string]int)
   legacyDailyMax := make(map[string]int)
   cumulativeMax, cumulativeDate := 0, ""
 
-  for _, release := range releases {
-    releaseDate, cumulative, daily, ok := parseReleaseTag(release.TagName)
+  for _, rel := range rels {
+    releaseDate, cumulative, daily, ok := tagParse(rel.TagName)
     if !ok {
       continue
     }
@@ -1503,7 +1503,7 @@ func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
   return fmt.Sprintf("%s.%d.%d", date, cumulativeTotal+1, dailyMax[date]+1)
 }
 
-func parseReleaseTag(tag string) (string, int, int, bool) {
+func tagParse(tag string) (string, int, int, bool) {
   tag = strings.TrimPrefix(tag, "v")
   parts := strings.Split(tag, ".")
   if len(parts) != 4 && len(parts) != 5 {
@@ -1534,7 +1534,7 @@ func parseReleaseTag(tag string) (string, int, int, bool) {
   return date, cumulative, daily, true
 }
 
-func releaseNotes(result buildResult, files []string) string {
+func relNote(result buildResult, files []string) string {
   now := time.Now().In(time.FixedZone("CST", 8*60*60))
   notes := fmt.Sprintf("Build time: %s CST\nTrigger: %s\n", now.Format("2006-01-02 15:04:05"), result.Trigger)
   for _, name := range files {
@@ -1547,44 +1547,44 @@ func releaseNotes(result buildResult, files []string) string {
   return notes
 }
 
-func findRelease(releases []githubRelease, tag string, draft bool) (githubRelease, bool) {
-  for _, release := range releases {
-    if release.TagName == tag && release.Draft == draft {
-      return release, true
+func findRel(rels []githubRelease, tag string, draft bool) (githubRelease, bool) {
+  for _, rel := range rels {
+    if rel.TagName == tag && rel.Draft == draft {
+      return rel, true
     }
   }
   return githubRelease{}, false
 }
 
-func findMatchingDraft(releases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
-  for _, release := range releases {
-    if !release.Draft || len(release.Assets) != len(files) {
+func findDraft(rels []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
+  for _, rel := range rels {
+    if !rel.Draft || len(rel.Assets) != len(files) {
       continue
     }
     expected := make(map[string]string, len(files))
     for _, name := range files {
       expected[name] = "sha256:" + built[name].SHA256
     }
-    for _, asset := range release.Assets {
+    for _, asset := range rel.Assets {
       if expected[asset.Name] == "" || expected[asset.Name] != asset.Digest {
         break
       }
       delete(expected, asset.Name)
     }
     if len(expected) == 0 {
-      return release, true
+      return rel, true
     }
   }
   return githubRelease{}, false
 }
 
-func releaseMatches(release githubRelease, databases map[string][]byte) bool {
-  if len(release.Assets) == 0 || len(release.Assets) > 2 {
+func relMatch(rel githubRelease, databases map[string][]byte) bool {
+  if len(rel.Assets) == 0 || len(rel.Assets) > 2 {
     return false
   }
-  for _, asset := range release.Assets {
+  for _, asset := range rel.Assets {
     data, ok := databases[asset.Name]
-    if !ok || asset.Digest != "sha256:"+hashBytes(data) {
+    if !ok || asset.Digest != "sha256:"+sumByte(data) {
       return false
     }
   }
@@ -1592,30 +1592,30 @@ func releaseMatches(release githubRelease, databases map[string][]byte) bool {
 }
 
 // --- Release 草稿发布与 GitHub API 请求 ---
-func publishRelease(repository string, id int64) error {
-  _, err := ghAPI(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repository, id), map[string]bool{"draft": false})
+func pubRel(repo string, id int64) error {
+  _, err := apiReq(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repo, id), map[string]bool{"draft": false})
   return err
 }
 
-func ghAPI(method, endpoint string, payload any) ([]byte, error) {
+func apiReq(method, endpoint string, payload any) ([]byte, error) {
   args := []string{"api", "--method", method, endpoint, "--input", "-"}
   data, err := json.Marshal(payload)
   if err != nil {
     return nil, err
   }
-  return ghCommandInput(data, args...)
+  return ghIn(data, args...)
 }
 
-func ghCommand(args ...string) ([]byte, error) {
-  return ghCommandInput(nil, args...)
+func ghCmd(args ...string) ([]byte, error) {
+  return ghIn(nil, args...)
 }
 
-func ghCommandInput(input []byte, args ...string) ([]byte, error) {
-  command := exec.Command("gh", args...)
+func ghIn(input []byte, args ...string) ([]byte, error) {
+  cmd := exec.Command("gh", args...)
   if input != nil {
-    command.Stdin = bytes.NewReader(input)
+    cmd.Stdin = bytes.NewReader(input)
   }
-  output, err := command.CombinedOutput()
+  output, err := cmd.CombinedOutput()
   if err != nil {
     return output, fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
   }
@@ -1623,7 +1623,7 @@ func ghCommandInput(input []byte, args ...string) ([]byte, error) {
 }
 
 // --- GitHub 命令封装与数据哈希 ---
-func hashBytes(data []byte) string {
+func sumByte(data []byte) string {
   sum := sha256.Sum256(data)
   return hex.EncodeToString(sum[:])
 }
@@ -1631,18 +1631,18 @@ func hashBytes(data []byte) string {
 
 // --- 工具链管理模块 ---
 // --- 工具链管理：Go 依赖与 Actions 版本更新 ---
-// updateToolchain 更新 Go 依赖和工作流 Action 版本；更新后执行测试，失败时恢复原依赖文件。
-func updateToolchain() error {
+// toolUp 更新 Go 依赖和工作流 Action 版本；更新后执行测试，失败时恢复原依赖文件。
+func toolUp() error {
   modules := []string{
     "github.com/maxmind/mmdbwriter",
     "github.com/oschwald/geoip2-golang/v2",
     "github.com/oschwald/maxminddb-golang/v2",
     "go4.org/netipx",
   }
-  activeGo := runtimeVersion()
+  activeGo := goVer()
   oldVersions := make(map[string]string, len(modules))
   for _, module := range modules {
-    oldVersions[module] = moduleVersion(module)
+    oldVersions[module] = modVer(module)
   }
 
   oldMod, err := os.ReadFile("go.mod")
@@ -1655,7 +1655,7 @@ func updateToolchain() error {
   }
 
   if version := os.Getenv("GO_VERSION"); version != "" {
-    if err := runCommand("go", "mod", "edit", "-go="+version); err != nil {
+    if err := runCmd("go", "mod", "edit", "-go="+version); err != nil {
       return err
     }
   }
@@ -1663,20 +1663,20 @@ func updateToolchain() error {
   var report strings.Builder
   fmt.Fprintln(&report, "### Go dependencies")
   var updateErr error
-  if err := runCommand("go", "get", "-u", "all"); err != nil {
+  if err := runCmd("go", "get", "-u", "all"); err != nil {
     updateErr = fmt.Errorf("update: %w", err)
-  } else if err := runCommand("go", "mod", "tidy"); err != nil {
+  } else if err := runCmd("go", "mod", "tidy"); err != nil {
     updateErr = fmt.Errorf("tidy: %w", err)
-  } else if err := runCommand("go", "test", "./..."); err != nil {
+  } else if err := runCmd("go", "test", "./..."); err != nil {
     updateErr = fmt.Errorf("tests: %w", err)
   }
   if updateErr != nil {
-    restoreModuleFiles(oldMod, oldSum)
+    modBack(oldMod, oldSum)
     fmt.Fprintf(&report, "- Status: failed; previous dependency files restored\n- Reason: %v\n", updateErr)
-    if err := runCommand("go", "mod", "tidy"); err != nil {
+    if err := runCmd("go", "mod", "tidy"); err != nil {
       return err
     }
-    if err := runCommand("go", "test", "./..."); err != nil {
+    if err := runCmd("go", "test", "./..."); err != nil {
       return err
     }
   } else {
@@ -1687,13 +1687,13 @@ func updateToolchain() error {
   fmt.Fprintln(&report, "|---|---|---|---|")
   updatedModules := 0
   for _, module := range modules {
-    current := moduleVersion(module)
+    curr := modVer(module)
     status := "unchanged"
-    if oldVersions[module] != current {
+    if oldVersions[module] != curr {
       status = "updated"
       updatedModules++
     }
-    fmt.Fprintf(&report, "| %s | %s | %s | %s |\n", module, oldVersions[module], current, status)
+    fmt.Fprintf(&report, "| %s | %s | %s | %s |\n", module, oldVersions[module], curr, status)
   }
   if updatedModules == 0 {
     fmt.Fprintln(&report, "\n- Dependency result: no version changes")
@@ -1701,21 +1701,21 @@ func updateToolchain() error {
     fmt.Fprintf(&report, "\n- Dependency result: %d module(s) updated\n", updatedModules)
   }
 
-  if err := updateActionReferences(&report); err != nil {
+  if err := actRefs(&report); err != nil {
     fmt.Fprintf(&report, "- Status: update failed; existing workflow references retained\n- Reason: %v\n", err)
   }
   fmt.Fprintf(&report, "\n### Go toolchain\n- Active: %s\n", activeGo)
 
   reportText := report.String()
   fmt.Printf("Toolchain update report:\n%s", reportText)
-  if err := writeToolchainSummary(reportText); err != nil {
+  if err := toolSum(reportText); err != nil {
     return err
   }
-  return commitToolchainUpdates()
+  return toolCommit()
 }
 
 // --- Go 模块版本与文件恢复辅助函数 ---
-func moduleVersion(module string) string {
+func modVer(module string) string {
   output, err := exec.Command("go", "list", "-m", module).Output()
   if err != nil {
     return "unknown"
@@ -1727,7 +1727,7 @@ func moduleVersion(module string) string {
   return fields[1]
 }
 
-func restoreModuleFiles(goMod, goSum []byte) {
+func modBack(goMod, goSum []byte) {
   if len(goMod) > 0 {
     _ = os.WriteFile("go.mod", goMod, 0644)
   }
@@ -1738,16 +1738,16 @@ func restoreModuleFiles(goMod, goSum []byte) {
   }
 }
 
-func runCommand(name string, args ...string) error {
-  command := exec.Command(name, args...)
-  command.Stdout = os.Stdout
-  command.Stderr = os.Stderr
-  return command.Run()
+func runCmd(name string, args ...string) error {
+  cmd := exec.Command(name, args...)
+  cmd.Stdout = os.Stdout
+  cmd.Stderr = os.Stderr
+  return cmd.Run()
 }
 
 // --- GitHub Actions 版本自动更新 ---
-// updateActionReferences 查询指定 Action 的最新稳定版本，并更新工作流中的版本引用。
-func updateActionReferences(report *strings.Builder) error {
+// actRefs 查询指定 Action 的最新稳定版本，并更新工作流中的版本引用。
+func actRefs(report *strings.Builder) error {
   path := filepath.Join(".github", "workflows", "build.yml")
   content, err := os.ReadFile(path)
   if err != nil {
@@ -1757,15 +1757,15 @@ func updateActionReferences(report *strings.Builder) error {
   fmt.Fprintln(report, "\n### GitHub Actions")
   fmt.Fprintln(report, "| Action | Previous | Current | Result |")
   fmt.Fprintln(report, "|---|---|---|---|")
-  for _, repository := range []string{"actions/checkout", "actions/setup-go"} {
-    tag, err := latestStableRelease(repository)
+  for _, repo := range []string{"actions/checkout", "actions/setup-go"} {
+    tag, err := stableRel(repo)
     if err != nil {
       return err
     }
-    expression := regexp.MustCompile("(uses:[[:space:]]+" + regexp.QuoteMeta(repository) + ")@([^[:space:]]+)")
+    expression := regexp.MustCompile("(uses:[[:space:]]+" + regexp.QuoteMeta(repo) + ")@([^[:space:]]+)")
     match := expression.FindStringSubmatch(updated)
     if len(match) != 3 {
-      return fmt.Errorf("could not find %s reference", repository)
+      return fmt.Errorf("could not find %s reference", repo)
     }
     oldTag := match[2]
     updated = expression.ReplaceAllString(updated, "${1}@"+tag)
@@ -1773,44 +1773,44 @@ func updateActionReferences(report *strings.Builder) error {
     if oldTag != tag {
       status = "updated"
     }
-    fmt.Fprintf(report, "| %s | %s | %s | %s |\n", repository, oldTag, tag, status)
+    fmt.Fprintf(report, "| %s | %s | %s | %s |\n", repo, oldTag, tag, status)
   }
   return os.WriteFile(path, []byte(updated), 0644)
 }
 
-func latestStableRelease(repository string) (string, error) {
-  request, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repository+"/releases/latest", nil)
+func stableRel(repo string) (string, error) {
+  req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/latest", nil)
   if err != nil {
     return "", err
   }
-  request.Header.Set("Accept", "application/vnd.github+json")
-  request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+  req.Header.Set("Accept", "application/vnd.github+json")
+  req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
   if token := os.Getenv("GH_TOKEN"); token != "" {
-    request.Header.Set("Authorization", "Bearer "+token)
+    req.Header.Set("Authorization", "Bearer "+token)
   }
-  response, err := client.Do(request)
+  resp, err := client.Do(req)
   if err != nil {
     return "", err
   }
-  defer response.Body.Close()
-  if response.StatusCode != http.StatusOK {
-    return "", fmt.Errorf("%s latest release: HTTP %d", repository, response.StatusCode)
+  defer resp.Body.Close()
+  if resp.StatusCode != http.StatusOK {
+    return "", fmt.Errorf("%s latest release: HTTP %d", repo, resp.StatusCode)
   }
-  var release map[string]any
-  if err := json.NewDecoder(response.Body).Decode(&release); err != nil {
+  var rel map[string]any
+  if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
     return "", err
   }
-  tag, _ := release["tag_name"].(string)
-  draft, _ := release["draft"].(bool)
-  prerelease, _ := release["prerelease"].(bool)
+  tag, _ := rel["tag_name"].(string)
+  draft, _ := rel["draft"].(bool)
+  prerelease, _ := rel["prerelease"].(bool)
   if draft || prerelease || !regexp.MustCompile("^v[0-9]+\\.[0-9]+\\.[0-9]+$").MatchString(tag) {
-    return "", fmt.Errorf("%s latest release is not a stable semantic version", repository)
+    return "", fmt.Errorf("%s latest release is not a stable semantic version", repo)
   }
   return tag, nil
 }
 
 // --- 工具链更新报告 ---
-func writeToolchainSummary(report string) error {
+func toolSum(report string) error {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
   if path == "" {
     return nil
@@ -1825,7 +1825,7 @@ func writeToolchainSummary(report string) error {
   return nil
 }
 
-func runtimeVersion() string {
+func goVer() string {
   output, err := exec.Command("go", "version").Output()
   if err != nil {
     return "unknown"
@@ -1834,36 +1834,36 @@ func runtimeVersion() string {
 }
 
 // --- 工具链变更提交与推送 ---
-// commitToolchainUpdates 提交发生变化的依赖和工作流文件；推送失败时先变基 main，再重试推送。
-func commitToolchainUpdates() error {
+// toolCommit 提交发生变化的依赖和工作流文件；推送失败时先变基 main，再重试推送。
+func toolCommit() error {
   diff := exec.Command("git", "diff", "--quiet", "--", "go.mod", "go.sum", ".github/workflows/build.yml")
   if err := diff.Run(); err == nil {
     return nil
   }
 
-  commands := [][]string{
+  cmds := [][]string{
     {"config", "user.name", "github-actions[bot]"},
     {"config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"},
     {"add", "go.mod", "go.sum", ".github/workflows/build.yml"},
     {"commit", "-m", "Update build tools"},
   }
-  for _, args := range commands {
-    if err := runCommand("git", args...); err != nil {
+  for _, args := range cmds {
+    if err := runCmd("git", args...); err != nil {
       return err
     }
   }
 
-  for attempt := 1; attempt <= 3; attempt++ {
-    if err := runCommand("git", "push", "origin", "HEAD:main"); err == nil {
+  for try := 1; try <= 3; try++ {
+    if err := runCmd("git", "push", "origin", "HEAD:main"); err == nil {
       return nil
     }
-    if attempt == 3 {
+    if try == 3 {
       break
     }
-    if err := runCommand("git", "fetch", "origin", "main"); err != nil {
+    if err := runCmd("git", "fetch", "origin", "main"); err != nil {
       return err
     }
-    if err := runCommand("git", "rebase", "origin/main"); err != nil {
+    if err := runCmd("git", "rebase", "origin/main"); err != nil {
       return err
     }
   }
