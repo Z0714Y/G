@@ -46,15 +46,14 @@ func updateToolchain() error {
   if updateErr != nil {
     restoreModuleFiles(oldMod, oldSum)
     fmt.Fprintf(&report, "- Status: failed; previous dependency files restored\n- Reason: %v\n", updateErr)
+    if err := runCommand("go", "mod", "tidy"); err != nil {
+      return err
+    }
+    if err := runCommand("go", "test", "./..."); err != nil {
+      return err
+    }
   } else {
     fmt.Fprintln(&report, "- Status: update check and tests passed")
-  }
-
-  if err := runCommand("go", "mod", "tidy"); err != nil {
-    return err
-  }
-  if err := runCommand("go", "test", "./..."); err != nil {
-    return err
   }
 
   fmt.Fprintln(&report, "\n| Module | Previous | Current | Result |")
