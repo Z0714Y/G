@@ -174,10 +174,13 @@ func buildCN(sources *[]sourceResult) databaseResult {
   if !hasCSV || !hasPrivate { return fail(errors.New("config.json requires MaxMind CSV and private inputs")) }
 
   builder := new(netipx.IPSetBuilder)
+  valid4, valid6 := 0, 0
   if merge {
-    count, err := addMaxMindCN(paths, builder)
+    count4, count6, err := addMaxMindCN(paths, builder)
     if err != nil { return fail(fmt.Errorf("MaxMind CN CSV: %w", err)) }
-    *sources = append(*sources, sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4/ipv6", Status:"success", Count:count})
+    *sources = append(*sources, sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4/ipv6", Status:"success", Count:count4 + count6})
+    if count4 > 0 { valid4++ }
+    if count6 > 0 { valid6++ }
   }
 
   type fetchedSource struct { body []byte; err error }
@@ -197,7 +200,6 @@ func buildCN(sources *[]sourceResult) databaseResult {
   }
   wg.Wait()
 
-  valid4, valid6 := 0, 0
   sourceDir := filepath.Join("output", "sources")
   if err := os.MkdirAll(sourceDir, 0755); err != nil { return fail(err) }
   for i, entry := range texts {
@@ -257,31 +259,29 @@ func countryOutputConfig(config map[string]any) (countryOutput, error) {
 }
 
 // --- MaxMind CSV 与 IP 网段解析 ---
-func addMaxMindCN(paths [3]string, builder *netipx.IPSetBuilder) (int, error) {
+func addMaxMindCN(paths [3]string, builder *netipx.IPSetBuilder) (int, int, error) {
   file, err := os.Open(paths[0])
-  if err != nil { return 0, err }
+  if err != nil { return 0, 0, err }
   reader := csv.NewReader(file)
   reader.FieldsPerRecord = -1
-  if _, err := reader.Read(); err != nil { file.Close(); return 0, err }
+  if _, err := reader.Read(); err != nil { file.Close(); return 0, 0, err }
   countries := map[string]string{}
   for {
     row, err := reader.Read()
     if err == io.EOF { break }
-    if err != nil { file.Close(); return 0, err }
-    if len(row) < 5 { file.Close(); return 0, errors.New("invalid locations CSV row") }
+    if err != nil { file.Close(); return 0, 0, err }
+    if len(row) < 5 { file.Close(); return 0, 0, errors.New("invalid locations CSV row") }
     id, code := strings.TrimSpace(row[0]), strings.ToUpper(strings.TrimSpace(row[4]))
     if id != "" && code != "" { countries[id] = code }
   }
-  if err := file.Close(); err != nil { return 0, err }
-  if len(countries) == 0 { return 0, errors.New("empty country locations") }
-  total := 0
-  for i, family := range []string{"ipv4", "ipv6"} {
-    count, err := addMaxMindBlocks(paths[i+1], family, countries, builder)
-    if err != nil { return total, err }
-    total += count
-  }
-  if total == 0 { return 0, errors.New("no CN ranges in MaxMind CSV") }
-  return total, nil
+  if err := file.Close(); err != nil { return 0, 0, err }
+  if len(countries) == 0 { return 0, 0, errors.New("empty country locations") }
+  count4, err := addMaxMindBlocks(paths[1], "ipv4", countries, builder)
+  if err != nil { return count4, 0, err }
+  count6, err := addMaxMindBlocks(paths[2], "ipv6", countries, builder)
+  if err != nil { return count4, count6, err }
+  if count4+count6 == 0 { return 0, 0, errors.New("no CN ranges in MaxMind CSV") }
+  return count4, count6, nil
 }
 
 func addMaxMindBlocks(path, family string, countries map[string]string, builder *netipx.IPSetBuilder) (int, error) {
