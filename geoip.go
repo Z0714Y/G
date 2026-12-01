@@ -863,7 +863,7 @@ func writeSummary(result buildResult) {
     fmt.Fprintf(file, "| Merged 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(file, "| 特殊网段数量 written | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(file, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-    fmt.Fprintf(file, "\n最终 cn.mmdb 大小： %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
+    fmt.Fprintf(file, "\n最终 cn.mmdb 大小：%d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
   fmt.Fprintln(file, "\n### 数据来源明细")
   fmt.Fprintln(file, "| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 无效条目 |")
@@ -899,21 +899,21 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
     if server == "" {
       server = "https://github.com"
     }
-    fmt.Fprintf(&report, "- 工作流运行： [%s](%s/%s/actions/runs/%s)\n", runID, server, repository, runID)
+    fmt.Fprintf(&report, "- 工作流运行：[%s](%s/%s/actions/runs/%s)\n", runID, server, repository, runID)
   }
 
   fmt.Fprintln(&report, "\n## 数据库结果")
   writeDatabaseReport(&report, "cn.mmdb", result.CN)
   writeDatabaseReport(&report, "asn.mmdb", result.ASN)
   if len(updatedFiles) > 0 {
-    fmt.Fprintf(&report, "\n- 本次更新： %s\n", strings.Join(updatedFiles, ", "))
+    fmt.Fprintf(&report, "\n- 本次更新：%s\n", strings.Join(updatedFiles, ", "))
   } else {
-    fmt.Fprintln(&report, "\n- 本次更新： none")
+    fmt.Fprintln(&report, "\n- 本次更新：无")
   }
   if releaseTag != "" {
-    fmt.Fprintf(&report, "- Release 版本： [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
+    fmt.Fprintf(&report, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
   } else {
-    fmt.Fprintln(&report, "- Release 版本： none")
+    fmt.Fprintln(&report, "- Release 版本：无")
   }
 
   if stats := result.CN.Stats; stats != nil {
@@ -926,7 +926,7 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
     fmt.Fprintf(&report, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
     fmt.Fprintf(&report, "| 特殊网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
     fmt.Fprintf(&report, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-    fmt.Fprintf(&report, "\n最终 cn.mmdb 大小： %d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
+    fmt.Fprintf(&report, "\n最终 cn.mmdb 大小：%d bytes (%.1f KiB)\n", stats.FileSize, float64(stats.FileSize)/1024)
   }
 
   fmt.Fprintln(&report, "\n## 数据来源明细")
@@ -949,18 +949,18 @@ func renderBuildReport(result buildResult, repository, releaseTag string, update
     case "skipped":
       sourceStatus = "跳过"
     }
-    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d |\\n", name, family, sourceStatus, source.Count, source.Unique, source.Invalid)
+    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d |\n", name, family, sourceStatus, source.Count, source.Unique, source.Invalid)
     if source.Error != "" {
-      fmt.Fprintf(&report, "\n- %s: %s\n", name, strings.ReplaceAll(source.Error, "\n", " "))
+      fmt.Fprintf(&report, "\n- %s：错误：%s\n", name, strings.ReplaceAll(source.Error, "\n", " "))
     }
   }
   return report.String()
 }
 
 func writeDatabaseReport(report *strings.Builder, name string, result databaseResult) {
-  status := "Failed"
+  status := "失败"
   if result.Success {
-    status = "Success"
+    status = "成功"
   }
   fmt.Fprintf(report, "- **%s**：%s", name, status)
   if result.SHA256 != "" {
@@ -1155,7 +1155,7 @@ func publishDatabases(result buildResult) error {
       }
       fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n- Recovered pending Releases: %d\n", branchStatus, recovered)
       if releaseTag != "" {
-        fmt.Fprintf(file, "- Release 版本： [%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
+        fmt.Fprintf(file, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repository, releaseTag)
       } else {
         fmt.Fprintln(file, "- Release 版本： not created (no database selected for publication)")
       }
