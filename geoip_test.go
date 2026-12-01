@@ -503,3 +503,31 @@ func TestParseReleaseTag(t *testing.T) {
     }
   }
 }
+
+
+func TestValidateOutputConfigByDatabase(t *testing.T) {
+  config := map[string]any{
+    "output": []any{
+      map[string]any{"database":"cn", "type":"maxmindMMDB", "action":"output", "args":map[string]any{"outputDir":"./output", "outputName":"cn.mmdb"}},
+      map[string]any{"database":"asn", "type":"maxmindMMDB", "action":"output", "args":map[string]any{"outputDir":"./output", "outputName":"asn.mmdb"}},
+    },
+  }
+  for _, database := range []string{"cn", "asn"} {
+    output, err := validateOutputConfig(config, database)
+    if err != nil {
+      t.Fatalf("validateOutputConfig(%q): %v", database, err)
+    }
+    if output.OutputDir != "./output" || output.OutputName != database+".mmdb" {
+      t.Errorf("output for %s = %+v", database, output)
+    }
+  }
+  invalid := map[string]any{
+    "output": []any{
+      map[string]any{"database":"cn", "type":"maxmindMMDB", "action":"output", "args":map[string]any{"outputDir":"./output", "outputName":"cn.mmdb"}},
+      map[string]any{"database":"cn", "type":"maxmindMMDB", "action":"output", "args":map[string]any{"outputDir":"./output", "outputName":"cn.mmdb"}},
+    },
+  }
+  if _, err := validateOutputConfig(invalid, "cn"); err == nil {
+    t.Fatal("duplicate database output was accepted")
+  }
+}
