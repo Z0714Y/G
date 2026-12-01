@@ -178,6 +178,8 @@ func buildCN(sources *[]sourceResult) databaseResult {
     case "private":
       if entry["action"] != "add" { return fail(errors.New("private input action must be add")) }
       hasPrivate = true
+    default:
+      return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
     }
   }
   if !hasPrivate || merge && !hasCSV {
