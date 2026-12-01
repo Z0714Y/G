@@ -189,7 +189,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TOKEN }}
           TOKEN: ${{ secrets.TOKEN }}
-          FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          FORCE_PUBLISH: ${{ github.event_name != 'schedule' && 'true' || 'false' }}
         run: |
           set -euo pipefail
           result="output/build.json"
