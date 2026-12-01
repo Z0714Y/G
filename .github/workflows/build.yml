@@ -251,12 +251,12 @@ jobs:
             tag="v$date_part.$sequence"
 
             built_at="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
-            notes="Build time: $built_at\nTrigger: $GITHUB_EVENT_NAME\n"
+            notes="$(printf 'Build time: %s\nTrigger: %s\n' "$built_at" "$GITHUB_EVENT_NAME")"
             if [ "$cn_ok" = "true" ]; then
-              notes="$notes\ncn.mmdb SHA-256: $new_cn"
+              notes="$(printf '%s\ncn.mmdb SHA-256: %s' "$notes" "$new_cn")"
             fi
             if [ "$asn_ok" = "true" ]; then
-              notes="$notes\nasn.mmdb SHA-256: $new_asn"
+              notes="$(printf '%s\nasn.mmdb SHA-256: %s' "$notes" "$new_asn")"
             fi
             gh release create "$tag" "${release_files[@]}" --draft --title "$tag" --notes "$notes"
           fi
