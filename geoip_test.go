@@ -64,8 +64,8 @@ func TestAddTextRangesMergesDuplicates(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  if stats.Valid != 3 || stats.Unique != 1 || stats.Invalid != 0 {
-    t.Fatalf("stats = %+v, want valid=3 unique=1 invalid=0", stats)
+  if stats.Valid != 3 || stats.Unique != 1 || stats.Invalid != 0 || stats.Duplicates != 1 {
+    t.Fatalf("stats = %+v, want valid=3 unique=1 invalid=0 duplicates=1", stats)
   }
   set, err := builder.IPSet()
   if err != nil {
@@ -107,6 +107,23 @@ func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
   prefixes := set.Prefixes()
   if len(prefixes) != 1 || prefixes[0].String() != "10.0.0.0/8" {
     t.Fatalf("merged prefixes = %v, want [10.0.0.0/8]", prefixes)
+  }
+}
+
+func TestCompareSourcePrefixes(t *testing.T) {
+  previous := []netip.Prefix{
+    netip.MustParsePrefix("10.0.0.0/8"),
+    netip.MustParsePrefix("2001:db8::/32"),
+  }
+  current := []netip.Prefix{
+    netip.MustParsePrefix("10.0.0.0/8"),
+    netip.MustParsePrefix("10.1.0.0/16"),
+    netip.MustParsePrefix("11.0.0.0/8"),
+    netip.MustParsePrefix("2001:db8:1::/48"),
+  }
+  exact, overlap := compareSourcePrefixes(current, previous)
+  if exact != 1 || overlap != 2 {
+    t.Fatalf("compareSourcePrefixes() = %d/%d, want 1/2", exact, overlap)
   }
 }
 
@@ -440,7 +457,7 @@ func TestRenderBuildReportIncludesBuildAndPublicationDetails(t *testing.T) {
     "最终 cn.mmdb 大小：1024 字节（约 1.0 KiB）",
     "Source A",
     "地址类型 | 状态",
-    "| Source A | IPv4 | 成功 | 10 | 8 | 0 |",
+    "| Source A | IPv4 | 成功 | 10 | 8 | 0 | 0 | 0 | 0 |",
   } {
     if !strings.Contains(report, want) {
       t.Errorf("report does not contain %q", want)
