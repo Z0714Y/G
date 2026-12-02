@@ -224,6 +224,7 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   }
   texts := make([]map[string]any, 0, len(inputs))
   hasCSV, hasPriv, hasCountryDB := false, false, false
+  enabledInputs := 0
   cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
   skipCSV := func(err error) {
     for _, family := range []string{"ipv4", "ipv6"} {
@@ -263,6 +264,7 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
       }
       continue
     }
+    enabledInputs++
     args, _ := entry["args"].(map[string]any)
     switch entry["type"] {
     case "maxmindCountryMMDB":
@@ -301,6 +303,9 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
     default:
       return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
     }
+  }
+  if enabledInputs == 0 {
+    return databaseResult{Disabled:true, Stats:stats}
   }
   if !hasCountryDB || cnDB == "" {
     return fail(errors.New("config.json: CN Country MMDB input is required"))
