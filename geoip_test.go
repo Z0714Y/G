@@ -511,6 +511,78 @@ func TestRenderBuildReportShowsPartialFailure(t *testing.T) {
   }
 }
 
+func TestReleaseAssetsMatchRequiresCompleteVerifiedAssets(t *testing.T) {
+  cn := []byte("cn database")
+  asn := []byte("asn database")
+  cnHash := sha256Bytes(cn)
+  asnHash := sha256Bytes(asn)
+  databases := map[string][]byte{"cn.mmdb":cn, "asn.mmdb":asn}
+
+  complete := githubRelease{
+    TagName:"2026.12.02.1.1",
+    Body:"Build time: 2026-12-02 10:00:00 CST\ncn.mmdb SHA-256: "+cnHash+"\nasn.mmdb SHA-256: "+asnHash,
+    Assets:[]releaseAsset{
+      {Name:"cn.mmdb", Digest:"sha256:"+cnHash},
+      {Name:"asn.mmdb", Digest:"sha256:"+asnHash},
+    },
+  }
+  if !releaseAssetsMatch(complete, databases) {
+    t.Fatal("complete matching release should be recoverable")
+  }
+
+  partial := complete
+  partial.Assets = complete.Assets[:1]
+  if releaseAssetsMatch(partial, databases) {
+    t.Fatal("partial upload must not be published")
+  }
+
+  single := githubRelease{
+    TagName:"2026.12.02.2.2",
+    Body:"asn.mmdb SHA-256: "+asnHash,
+    Assets:[]releaseAsset{{Name:"asn.mmdb", Digest:"sha256:"+asnHash}},
+  }
+  if !releaseAssetsMatch(single, databases) {
+    t.Fatal("complete single-database release should be recoverable")
+  }
+
+  mismatch := complete
+  mismatch.Assets = append([]releaseAsset(nil), complete.Assets...)
+  mismatch.Assets[0].Digest = "sha256:"+asnHash
+  if releaseAssetsMatch(mismatch, databases) {
+    t.Fatal("asset digest mismatch must not be recoverable")
+  }
+
+  invalidTag := complete
+  invalidTag.TagName = "manual-release"
+  if releaseAssetsMatch(invalidTag, databases) {
+    t.Fatal("non-generated release tag must not be recovered")
+  }
+}
+
+func TestHasPublishedDuplicate(t *testing.T) {
+  draft := githubRelease{
+    Draft:true,
+    Assets:[]releaseAsset{
+      {Name:"cn.mmdb", Digest:"sha256:cn"},
+      {Name:"asn.mmdb", Digest:"sha256:asn"},
+    },
+  }
+  published := githubRelease{
+    Draft:false,
+    Assets:[]releaseAsset{
+      {Name:"asn.mmdb", Digest:"sha256:asn"},
+      {Name:"cn.mmdb", Digest:"sha256:cn"},
+    },
+  }
+  if !hasPublishedDuplicate(draft, []githubRelease{draft, published}) {
+    t.Fatal("matching published release should prevent duplicate recovery")
+  }
+  published.Assets[0].Digest = "sha256:other"
+  if hasPublishedDuplicate(draft, []githubRelease{draft, published}) {
+    t.Fatal("different assets must not be treated as duplicates")
+  }
+}
+
 func TestParseReleaseTag(t *testing.T) {
   tests := []struct {
     tag string
