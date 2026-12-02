@@ -167,7 +167,7 @@ func cnBuild(config map[string]any) databaseResult {
   }
   texts := make([]map[string]any, 0, len(inputs))
   hasCSV, hasPriv, hasCountryDB := false, false, false
-  enabledInputs := 0
+  hasEnabledInput := false
   cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
@@ -189,7 +189,7 @@ func cnBuild(config map[string]any) databaseResult {
       }
       continue
     }
-    enabledInputs++
+    hasEnabledInput = true
     args, _ := entry["args"].(map[string]any)
     switch entry["type"] {
     case "maxmindCountryMMDB":
@@ -229,7 +229,7 @@ func cnBuild(config map[string]any) databaseResult {
       return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
     }
   }
-  if enabledInputs == 0 {
+  if !hasEnabledInput {
     return databaseResult{Disabled:true}
   }
   if !hasCountryDB || cnDB == "" {
@@ -504,8 +504,7 @@ func processCNPrefixes(bld *netipx.IPSetBuilder, includePrivate bool) error {
     }
     bld.RemoveSet(private)
   }
-  _, err := bld.IPSet()
-  return err
+  return nil
 }
 
 var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
@@ -693,7 +692,7 @@ func validateASNDatabase(path string) error {
     return err
   }
   defer reader.Close()
-  count := 0
+  hasNetwork := false
   for network := range reader.Networks() {
     var record geoip2.ASN
     if err := network.Decode(&record); err != nil {
@@ -702,9 +701,9 @@ func validateASNDatabase(path string) error {
     if record.AutonomousSystemNumber == 0 {
       return fmt.Errorf("ASN network %s has no autonomous system number", network.Prefix())
     }
-    count++
+    hasNetwork = true
   }
-  if count == 0 {
+  if !hasNetwork {
     return errors.New("MMDB contains no networks")
   }
   return nil
@@ -1097,7 +1096,7 @@ func writeJobSummary(result buildResult) {
   }
 }
 
-// --- 数据库发布模块 ---// --- 数据库发布模块 ---
+// --- 数据库发布模块 ---
 // --- 数据库发布总流程 ---
 // publish 发布构建成功且内容发生变化或启用强制发布的数据库，并更新 mmdb 分支。
 func publish(result buildResult) error {
@@ -1196,7 +1195,7 @@ func publish(result buildResult) error {
   return nil
 }
 
-// --- mmdb 分支读取与数据库文件获取 ---// --- mmdb 分支读取与数据库文件获取 ---
+// --- mmdb 分支读取与数据库文件获取 ---
 func branchSHA(repo string) (string, bool, error) {
   output, err := runGitHubCLI("api", "repos/"+repo+"/git/ref/heads/mmdb")
   if err != nil {
@@ -1237,7 +1236,6 @@ func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
   return data, true, nil
 }
 
-// createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit，将本次选中的数据库及构建报告写入提交。
 // createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit。
 func createDatabaseCommit(repo, parent string, branchExists bool, databases map[string][]byte) (string, error) {
   type treeEntry struct {
