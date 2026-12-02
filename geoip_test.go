@@ -560,6 +560,9 @@ func TestCNBuildContinuesWhenCSVSourceFails(t *testing.T) {
       map[string]any{"database":"cn", "type":"maxmindGeoLite2CountryCSV", "action":"add", "enabled":true, "args":map[string]any{"archive":"missing.zip"}},
       map[string]any{"database":"cn", "type":"text", "action":"add", "enabled":true, "args":map[string]any{"mark":"IPv4 source", "uri":server.URL+"/ipv4", "onlyIPType":"ipv4"}},
       map[string]any{"database":"cn", "type":"text", "action":"add", "enabled":true, "args":map[string]any{"mark":"IPv6 source", "uri":server.URL+"/ipv6", "onlyIPType":"ipv6"}},
+      map[string]any{"database":"cn", "type":"text", "action":"add", "enabled":true, "args":map[string]any{"mark":"IPv4 source 2", "uri":server.URL+"/ipv4", "onlyIPType":"ipv4"}},
+      map[string]any{"database":"cn", "type":"text", "action":"add", "enabled":true, "args":map[string]any{"mark":"IPv4 source 3", "uri":server.URL+"/ipv4", "onlyIPType":"ipv4"}},
+      map[string]any{"database":"cn", "type":"text", "action":"add", "enabled":true, "args":map[string]any{"mark":"IPv4 source 4", "uri":server.URL+"/ipv4", "onlyIPType":"ipv4"}},
     },
     "output":[]any{
       map[string]any{"database":"cn", "type":"maxmindMMDB", "action":"output", "args":map[string]any{"outputDir":"./output", "outputName":"cn.mmdb"}},
@@ -572,11 +575,13 @@ func TestCNBuildContinuesWhenCSVSourceFails(t *testing.T) {
   if !result.Success {
     t.Fatalf("CN build failed despite valid text sources: %s", result.Error)
   }
-  if len(sources) != 4 || sources[0].Status != "skipped" || sources[1].Status != "skipped" {
-    t.Fatalf("source results = %+v, want CSV skipped and text sources processed", sources)
+  if len(sources) != 7 || sources[0].Status != "skipped" || sources[1].Status != "skipped" {
+    t.Fatalf("source results = %+v, want CSV skipped and five text sources processed", sources)
   }
-  if sources[2].Status != "success" || sources[3].Status != "success" {
-    t.Fatalf("text sources were not processed: %+v", sources)
+  for _, source := range sources[2:] {
+    if source.Status != "success" {
+      t.Fatalf("text source was not processed: %+v", sources)
+    }
   }
 }
 
