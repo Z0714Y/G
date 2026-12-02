@@ -257,7 +257,6 @@ func cnBuild(config map[string]any) databaseResult {
       csvErr = extractCSVArchive(csvArchive)
     }
     if csvErr != nil {
-      skipCSV(fmt.Errorf("Country CSV: %w", csvErr))
       hasCSV = false
     }
   }
@@ -294,9 +293,7 @@ func cnBuild(config map[string]any) databaseResult {
 
     for offset, entry := range texts[start:end] {
       args, _ := entry["args"].(map[string]any)
-      name, family := fmt.Sprintf("source-%d", start+offset+1), ""
-      if value, ok := args["mark"].(string); ok && value != "" { name = value }
-      family, _ = args["onlyIPType"].(string)
+      family, _ := args["onlyIPType"].(string)
       if fetched[offset].err != nil {
         continue
       }
