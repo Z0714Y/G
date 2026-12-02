@@ -45,14 +45,3 @@ jobs:
           TOKEN: ${{ secrets.TOKEN }}
           FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: go run .
-
-      - name: Commit Go module updates
-        if: github.event_name != 'pull_request'
-        run: |
-          if ! git diff --quiet -- go.mod go.sum; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add go.mod go.sum
-            git commit -m "chore: update Go modules"
-            git push
-          fi
