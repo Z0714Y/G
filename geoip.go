@@ -137,7 +137,7 @@ func main() {
   }
 }
 
-// run 负责调度数据库独立构建、结果报告和发布流程。
+// run 负责调度数据库构建、校验和发布。
 func run() error {
   // CN 与 ASN 数据库分别构建和校验，互不依赖。
   if err := os.MkdirAll("output", 0755); err != nil {
@@ -171,14 +171,6 @@ func run() error {
     result.ASN = asnBuild(config)
   }()
   wg.Wait()
-
-  data, err := json.MarshalIndent(result, "", "  ")
-  if err != nil {
-    return err
-  }
-  if err := os.WriteFile("output/build.json", data, 0644); err != nil {
-    return err
-  }
 
   writeJobSummary(result)
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
@@ -1252,89 +1244,158 @@ func sha256File(path string) (string, error) {
 // --- 构建结果摘要输出 ---
 func writeJobSummary(result buildResult) {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
-  if path == "" { return }
+  if path == "" {
+    return
+  }
   file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
-  if err != nil { return }
+  if err != nil {
+    return
+  }
   defer file.Close()
+
   fmt.Fprintf(file, "## GeoIP\n\n- Status: `%s`\n- Trigger: `%s`\n", buildStatus(result), result.Trigger)
-  for _, item := range []struct { name string; data databaseResult }{
-    {"cn.mmdb", result.CN}, {"asn.mmdb", result.ASN},
+  for _, item := range []struct {
+    name string
+    data databaseResult
+  }{
+    {"cn.mmdb", result.CN},
+    {"asn.mmdb", result.ASN},
   } {
     status := "failed"
-    if item.data.Success { status = "success" } else if item.data.Disabled { status = "disabled" }
+    if item.data.Success {
+      status = "success"
+    } else if item.data.Disabled {
+      status = "disabled"
+    }
     fmt.Fprintf(file, "- %s: %s", item.name, status)
-    if item.data.Size > 0 { fmt.Fprintf(file, " (%d bytes)", item.data.Size) }
-    if item.data.Error != "" { fmt.Fprintf(file, " — %s", item.data.Error) }
+    if item.data.Size > 0 {
+      fmt.Fprintf(file, " (%d bytes)", item.data.Size)
+    }
+    if item.data.Error != "" {
+      fmt.Fprintf(file, " — %s", item.data.Error)
+    }
     fmt.Fprintln(file)
   }
+
   successful, skipped, disabled := 0, 0, 0
   for _, source := range result.Sources {
-    switch source.Status { case "success": successful++; case "disabled": disabled++; default: skipped++ }
+    switch source.Status {
+    case "success":
+      successful++
+    case "disabled":
+      disabled++
+    default:
+      skipped++
+    }
   }
   fmt.Fprintf(file, "\nCN sources: %d successful, %d skipped, %d disabled\n", successful, skipped, disabled)
   for _, source := range result.Sources {
-    if source.Error != "" { fmt.Fprintf(file, "- %s (%s): %s\n", source.Name, source.Family, source.Error) }
+    if source.Error != "" {
+      fmt.Fprintf(file, "- %s (%s): %s\n", source.Name, source.Family, source.Error)
+    }
   }
 }
 
 // --- 数据库发布模块 ---// --- 数据库发布模块 ---
-// --- 数据库发布总流程：比对、恢复、提交与发布 ---
+// --- 数据库发布总流程 ---
 // publish 发布构建成功且内容发生变化或启用强制发布的数据库，并更新 mmdb 分支。
 func publish(result buildResult) error {
   repo := os.Getenv("GITHUB_REPOSITORY")
-  if repo == "" || os.Getenv("GH_TOKEN") == "" { return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required") }
+  if repo == "" || os.Getenv("GH_TOKEN") == "" {
+    return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
+  }
+
   branchSHA, branchExists, err := branchSHA(repo)
-  if err != nil { return err }
+  if err != nil {
+    return err
+  }
+
   curr := make(map[string][]byte, 2)
   oldHashes := make(map[string]string, 2)
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
-      if err != nil { return err }
-      if found { curr[name] = data; oldHashes[name] = sha256Bytes(data) }
+      if err != nil {
+        return err
+      }
+      if found {
+        curr[name] = data
+        oldHashes[name] = sha256Bytes(data)
+      }
     }
   }
-  built := map[string]databaseResult{"cn.mmdb": result.CN, "asn.mmdb": result.ASN}
+
+  built := map[string]databaseResult{
+    "cn.mmdb": result.CN,
+    "asn.mmdb": result.ASN,
+  }
   force := os.Getenv("FORCE_PUBLISH") == "true"
   shouldPublish := make(map[string]bool, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
-    if !item.Success { continue }
+    if !item.Success {
+      continue
+    }
     data, err := os.ReadFile(item.Path)
-    if err != nil { return err }
-    if sha256Bytes(data) != item.SHA256 { return fmt.Errorf("%s changed after validation", name) }
-    if force || item.SHA256 != oldHashes[name] { shouldPublish[name] = true }
+    if err != nil {
+      return err
+    }
+    if sha256Bytes(data) != item.SHA256 {
+      return fmt.Errorf("%s changed after validation", name)
+    }
+    if force || item.SHA256 != oldHashes[name] {
+      shouldPublish[name] = true
+    }
     curr[name] = data
   }
+
   shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
     commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr)
-    if err != nil { return err }
-    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil { return err }
+    if err != nil {
+      return err
+    }
+    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil {
+      return err
+    }
   }
+
   cdnFailed := false
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if !shouldPublish[name] { continue }
+    if !shouldPublish[name] {
+      continue
+    }
     url := "https://purge.jsdelivr.net/gh/" + repo + "@mmdb/" + name
     _, status, err := fetchHTTP(url, "", nil, 1<<20)
-    if err != nil || status < 200 || status >= 300 { cdnFailed = true }
+    if err != nil || status < 200 || status >= 300 {
+      cdnFailed = true
+    }
   }
+
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
     if err == nil {
       branchStatus := "unchanged"
-      if shouldCommit { branchStatus = "committed" }
+      if shouldCommit {
+        branchStatus = "committed"
+      }
       fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n", branchStatus)
-      if cdnFailed { fmt.Fprintln(file, "- jsDelivr purge: failed") } else { fmt.Fprintln(file, "- jsDelivr purge: success") }
+      if cdnFailed {
+        fmt.Fprintln(file, "- jsDelivr purge: failed")
+      } else {
+        fmt.Fprintln(file, "- jsDelivr purge: success")
+      }
       file.Close()
     }
   }
-  if cdnFailed { fmt.Fprintln(os.Stderr, "jsDelivr purge failed; database publication remains valid") }
+  if cdnFailed {
+    fmt.Fprintln(os.Stderr, "jsDelivr purge failed; database publication remains valid")
+  }
   return nil
 }
 
-// --- mmdb 分支读取与数据库文件获取 ---
+// --- mmdb 分支读取与数据库文件获取 ---// --- mmdb 分支读取与数据库文件获取 ---
 func branchSHA(repo string) (string, bool, error) {
   output, err := runGitHubCLI("api", "repos/"+repo+"/git/ref/heads/mmdb")
   if err != nil {
@@ -1376,37 +1437,84 @@ func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
 }
 
 // createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit，将本次选中的数据库及构建报告写入提交。
+// createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit。
 func createDatabaseCommit(repo, parent string, branchExists bool, databases map[string][]byte) (string, error) {
-  type treeEntry struct { Path string `json:"path"`; Mode string `json:"mode"`; Type string `json:"type"`; SHA string `json:"sha"` }
+  type treeEntry struct {
+    Path string `json:"path"`
+    Mode string `json:"mode"`
+    Type string `json:"type"`
+    SHA  string `json:"sha"`
+  }
   entries := make([]treeEntry, 0, 2)
   addBlob := func(name string, data []byte) error {
-    payload := map[string]string{"content": base64.StdEncoding.EncodeToString(data), "encoding": "base64"}
+    payload := map[string]string{
+      "content": base64.StdEncoding.EncodeToString(data),
+      "encoding": "base64",
+    }
     output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/blobs", payload)
-    if err != nil { return err }
-    var blob struct { SHA string `json:"sha"` }
-    if err := json.Unmarshal(output, &blob); err != nil { return err }
-    if blob.SHA == "" { return fmt.Errorf("GitHub did not return the %s blob SHA", name) }
-    entries = append(entries, treeEntry{Path:name, Mode:"100644", Type:"blob", SHA:blob.SHA})
+    if err != nil {
+      return err
+    }
+    var blob struct {
+      SHA string `json:"sha"`
+    }
+    if err := json.Unmarshal(output, &blob); err != nil {
+      return err
+    }
+    if blob.SHA == "" {
+      return fmt.Errorf("GitHub did not return the %s blob SHA", name)
+    }
+    entries = append(entries, treeEntry{Path: name, Mode: "100644", Type: "blob", SHA: blob.SHA})
     return nil
   }
+
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     if data, ok := databases[name]; ok {
-      if err := addBlob(name, data); err != nil { return "", err }
+      if err := addBlob(name, data); err != nil {
+        return "", err
+      }
     }
   }
-  if len(entries) == 0 { return "", errors.New("no database files to commit") }
-  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree":entries})
-  if err != nil { return "", err }
-  var tree struct { SHA string `json:"sha"` }
-  if err := json.Unmarshal(treeOutput, &tree); err != nil { return "", err }
-  if tree.SHA == "" { return "", errors.New("GitHub did not return the database tree SHA") }
-  payload := map[string]any{"message":"Update MMDB databases", "tree":tree.SHA}
-  if branchExists { payload["parents"] = []string{parent} } else { payload["parents"] = []string{} }
+  if len(entries) == 0 {
+    return "", errors.New("no database files to commit")
+  }
+
+  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree": entries})
+  if err != nil {
+    return "", err
+  }
+  var tree struct {
+    SHA string `json:"sha"`
+  }
+  if err := json.Unmarshal(treeOutput, &tree); err != nil {
+    return "", err
+  }
+  if tree.SHA == "" {
+    return "", errors.New("GitHub did not return the database tree SHA")
+  }
+
+  payload := map[string]any{
+    "message": "Update MMDB databases",
+    "tree": tree.SHA,
+  }
+  if branchExists {
+    payload["parents"] = []string{parent}
+  } else {
+    payload["parents"] = []string{}
+  }
   commitOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/commits", payload)
-  if err != nil { return "", err }
-  var commit struct { SHA string `json:"sha"` }
-  if err := json.Unmarshal(commitOutput, &commit); err != nil { return "", err }
-  if commit.SHA == "" { return "", errors.New("GitHub did not return the database commit SHA") }
+  if err != nil {
+    return "", err
+  }
+  var commit struct {
+    SHA string `json:"sha"`
+  }
+  if err := json.Unmarshal(commitOutput, &commit); err != nil {
+    return "", err
+  }
+  if commit.SHA == "" {
+    return "", errors.New("GitHub did not return the database commit SHA")
+  }
   return commit.SHA, nil
 }
 
