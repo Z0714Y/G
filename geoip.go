@@ -388,6 +388,7 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
         continue
       }
       parsed, err := parseTextIPRanges(bld, fetched[offset].body, family)
+      fetched[offset].body = nil
       if err == nil {
         prev := prior4
         if family == "ipv6" { prev = prior6 }
