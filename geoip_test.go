@@ -63,12 +63,9 @@ func TestParsePrefix(t *testing.T) {
 func TestAddTextRangesMergesDuplicates(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
   data := []byte("10.0.0.0/8\n10.1.0.0/16\n10.0.0.0/8\n")
-  stats, err := parseTextIPRanges(bld, data, "ipv4")
+  _, err := parseTextIPRanges(bld, data, "ipv4")
   if err != nil {
     t.Fatal(err)
-  }
-  if stats.Valid != 3 || stats.Unique != 1 || stats.Invalid != 0 || stats.Duplicates != 1 {
-    t.Fatalf("stats = %+v, want valid=3 unique=1 invalid=0 duplicates=1", stats)
   }
   set, err := bld.IPSet()
   if err != nil {
@@ -83,12 +80,9 @@ func TestAddTextRangesMergesDuplicates(t *testing.T) {
 func TestParseTextIPRangesHandlesBOMAndCRLF(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
   data := []byte("\xef\xbb\xbf10.0.0.0/8\r\n10.1.0.0/16\r\n")
-  stats, err := parseTextIPRanges(bld, data, "ipv4")
+  _, err := parseTextIPRanges(bld, data, "ipv4")
   if err != nil {
     t.Fatal(err)
-  }
-  if stats.Valid != 2 || stats.Unique != 1 {
-    t.Fatalf("stats = %+v, want valid=2 unique=1", stats)
   }
   set, err := bld.IPSet()
   if err != nil {
@@ -102,12 +96,9 @@ func TestParseTextIPRangesHandlesBOMAndCRLF(t *testing.T) {
 
 func TestAddTextRangesReportsRejectedSource(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
-  stats, err := parseTextIPRanges(bld, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
+  count, err := parseTextIPRanges(bld, []byte("1.0.0.0/8\nbad\nbad\nbad\nbad\n"), "ipv4")
   if err == nil {
     t.Fatal("expected source to be rejected")
-  }
-  if stats.Valid != 1 || stats.Unique != 1 || stats.Invalid != 4 {
-    t.Fatalf("stats = %+v, want valid=1 unique=1 invalid=4", stats)
   }
   set, err := bld.IPSet()
   if err != nil { t.Fatal(err) }
@@ -118,13 +109,10 @@ func TestAddTextRangesReportsRejectedSource(t *testing.T) {
 
 func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
-  first, err := parseTextIPRanges(bld, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
+  _, err := parseTextIPRanges(bld, []byte("10.0.0.0/9\n10.64.0.0/10\n10.0.0.0/9\n"), "ipv4")
   if err != nil { t.Fatal(err) }
-  second, err := parseTextIPRanges(bld, []byte("10.128.0.0/9\n10.128.0.0/9\n"), "ipv4")
+  _, err := parseTextIPRanges(bld, []byte("10.128.0.0/9\n10.128.0.0/9\n"), "ipv4")
   if err != nil { t.Fatal(err) }
-  if first.Valid != 3 || first.Unique != 1 || second.Valid != 2 || second.Unique != 1 {
-    t.Fatalf("source stats = %+v / %+v", first, second)
-  }
   set, err := bld.IPSet()
   if err != nil { t.Fatal(err) }
   prefixes := set.Prefixes()
@@ -133,41 +121,18 @@ func TestAddTextRangesDeduplicatesAcrossSources(t *testing.T) {
   }
 }
 
-func TestComparePrefixes(t *testing.T) {
-  prev := []netip.Prefix{
-    netip.MustParsePrefix("10.0.0.0/8"),
-    netip.MustParsePrefix("2001:db8::/32"),
-  }
-  curr := []netip.Prefix{
-    netip.MustParsePrefix("10.0.0.0/8"),
-    netip.MustParsePrefix("10.1.0.0/16"),
-    netip.MustParsePrefix("11.0.0.0/8"),
-    netip.MustParsePrefix("2001:db8:1::/48"),
-  }
-  exact, overlap := comparePrefixes(curr, prev)
-  if exact != 1 || overlap != 2 {
-    t.Fatalf("comparePrefixes() = %d/%d, want 1/2", exact, overlap)
-  }
-}
-
-func TestCollectCNStatsAndPrivateSubtraction(t *testing.T) {
+func TestProcessCNPrefixesRemovesPrivateRanges(t *testing.T) {
   bld := new(netipx.IPSetBuilder)
-  for _, value := range []string{"1.0.0.0/8", "10.0.0.0/7", "10.0.0.0/8", "240e::/16", "fc00::/7"} {
+  for _, value := range []string{"1.0.0.0/8", "10.0.0.0/7", "240e::/16", "fc00::/7"} {
     bld.AddPrefix(netip.MustParsePrefix(value))
   }
-  stats, err := processCNPrefixes(bld, new(cnBuildStats), true)
-  if err != nil { t.Fatal(err) }
-  if stats.MergedIPv4 != 2 || stats.MergedIPv6 != 2 {
-    t.Fatalf("merged prefixes = %d/%d, want 2/2", stats.MergedIPv4, stats.MergedIPv6)
-  }
-  if stats.PrivateOverlapIPv4 != 1 || stats.PrivateOverlapIPv6 != 1 {
-    t.Fatalf("private overlaps = %d/%d, want 1/1", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
-  }
-  if stats.FinalIPv4 != 2 || stats.FinalIPv6 != 1 {
-    t.Fatalf("final prefixes = %d/%d, want 2/1", stats.FinalIPv4, stats.FinalIPv6)
+  if err := processCNPrefixes(bld, true); err != nil {
+    t.Fatal(err)
   }
   set, err := bld.IPSet()
-  if err != nil { t.Fatal(err) }
+  if err != nil {
+    t.Fatal(err)
+  }
   for _, value := range []string{"1.1.1.1", "11.1.1.1", "240e::1"} {
     if !set.Contains(netip.MustParseAddr(value)) {
       t.Errorf("final CN set does not contain %s", value)
@@ -196,12 +161,12 @@ func TestParseMaxMindCountryCSV(t *testing.T) {
     }
   }
   bld := new(netipx.IPSetBuilder)
-  count4, count6, unique4, unique6, err := parseMaxMindCountryCSV(paths, bld)
+  count4, count6, err := parseMaxMindCountryCSV(paths, bld)
   if err != nil {
     t.Fatal(err)
   }
-  if count4 != 1 || count6 != 1 || unique4 != 1 || unique6 != 1 {
-    t.Fatalf("counts = %d/%d, unique = %d/%d, want 1/1 and 1/1", count4, count6, unique4, unique6)
+  if count4 != 1 || count6 != 1 {
+    t.Fatalf("counts = %d/%d, want 1/1", count4, count6)
   }
   set, err := bld.IPSet()
   if err != nil {
@@ -364,7 +329,7 @@ func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
   bld.AddPrefix(netip.MustParsePrefix("1.0.0.0/8"))
   bld.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
   bld.AddPrefix(netip.MustParsePrefix("10.1.0.0/16"))
-  if _, err := processCNPrefixes(bld, new(cnBuildStats), true); err != nil {
+  if err := processCNPrefixes(bld, true); err != nil {
     t.Fatal(err)
   }
   if err := buildCNDatabase(sourcePath, out, bld, true); err != nil {
@@ -448,13 +413,9 @@ func TestCNBuildContinuesWhenCSVSourceFails(t *testing.T) {
     },
   }
 
-  var sources []sourceResult
-  result := cnBuild(config, &sources)
+  result := cnBuild(config)
   if !result.Success {
     t.Fatalf("CN build failed despite valid text sources: %s", result.Error)
-  }
-  if len(sources) != 7 || sources[0].Status != "skipped" || sources[1].Status != "skipped" {
-    t.Fatalf("source results = %+v, want CSV skipped and five text sources processed", sources)
   }
   for _, source := range sources[2:] {
     if source.Status != "success" {
@@ -490,8 +451,8 @@ func TestCNBuildRejectsDuplicateInputs(t *testing.T) {
   }
   for _, test := range tests {
     t.Run(test.name, func(t *testing.T) {
-      var sources []sourceResult
-      result := cnBuild(map[string]any{"input":test.input}, &sources)
+
+      result := cnBuild(map[string]any{"input":test.input})
       if result.Error == "" || !strings.Contains(result.Error, test.want) {
         t.Fatalf("error = %q, want %q", result.Error, test.want)
       }
@@ -681,26 +642,6 @@ func TestDownloadPrivateFile(t *testing.T) {
 }
 
 
-func TestComparePrefixesFindsNestedAndExactRanges(t *testing.T) {
-  previous := []netip.Prefix{
-    netip.MustParsePrefix("10.0.0.0/8"),
-    netip.MustParsePrefix("10.1.0.0/16"),
-    netip.MustParsePrefix("2001:db8::/32"),
-  }
-  current := []netip.Prefix{
-    netip.MustParsePrefix("10.0.0.0/8"),
-    netip.MustParsePrefix("10.2.0.0/16"),
-    netip.MustParsePrefix("10.2.1.0/24"),
-    netip.MustParsePrefix("11.0.0.0/8"),
-    netip.MustParsePrefix("2001:db8:1::/48"),
-    netip.MustParsePrefix("2001:db9::/32"),
-  }
-  exact, overlap := comparePrefixes(current, previous)
-  if exact != 1 || overlap != 3 {
-    t.Fatalf("comparePrefixes() = %d/%d, want 1/3", exact, overlap)
-  }
-}
-
 func TestArchiveEntrySizeAllowed(t *testing.T) {
   limit := uint64(maxArchiveBytes)
   entryLimit := uint64(maxArchiveEntryBytes)
@@ -811,8 +752,8 @@ func TestCNBuildSkipsFullyDisabledInputs(t *testing.T) {
       },
     },
   }
-  var sources []sourceResult
-  result := cnBuild(config, &sources)
+
+  result := cnBuild(config)
   if !result.Disabled || result.Success || result.Error != "" {
     t.Fatalf("cnBuild() = %+v, want disabled result", result)
   }
