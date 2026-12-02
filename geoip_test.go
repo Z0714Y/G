@@ -364,6 +364,9 @@ func TestBuildCountryMMDBPrivatePriority(t *testing.T) {
   bld.AddPrefix(netip.MustParsePrefix("1.0.0.0/8"))
   bld.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
   bld.AddPrefix(netip.MustParsePrefix("10.1.0.0/16"))
+  if _, err := processCNPrefixes(bld, new(cnBuildStats), true); err != nil {
+    t.Fatal(err)
+  }
   if err := buildCNDatabase(sourcePath, out, bld, true); err != nil {
     t.Fatal(err)
   }
