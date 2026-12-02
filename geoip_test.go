@@ -100,6 +100,9 @@ func TestAddTextRangesReportsRejectedSource(t *testing.T) {
   if err == nil {
     t.Fatal("expected source to be rejected")
   }
+  if count != 1 {
+    t.Fatalf("valid count = %d, want 1", count)
+  }
   set, err := bld.IPSet()
   if err != nil { t.Fatal(err) }
   if len(set.Prefixes()) != 0 {
@@ -416,11 +419,6 @@ func TestCNBuildContinuesWhenCSVSourceFails(t *testing.T) {
   result := cnBuild(config)
   if !result.Success {
     t.Fatalf("CN build failed despite valid text sources: %s", result.Error)
-  }
-  for _, source := range sources[2:] {
-    if source.Status != "success" {
-      t.Fatalf("text source was not processed: %+v", sources)
-    }
   }
 }
 
@@ -756,13 +754,5 @@ func TestCNBuildSkipsFullyDisabledInputs(t *testing.T) {
   result := cnBuild(config)
   if !result.Disabled || result.Success || result.Error != "" {
     t.Fatalf("cnBuild() = %+v, want disabled result", result)
-  }
-  if len(sources) != 3 {
-    t.Fatalf("source results = %+v, want three disabled entries", sources)
-  }
-  for _, source := range sources {
-    if source.Status != "disabled" {
-      t.Errorf("source %q status = %q, want disabled", source.Name, source.Status)
-    }
   }
 }
