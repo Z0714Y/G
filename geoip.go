@@ -15,7 +15,6 @@ import (
   "net/http"
   "net/netip"
   "os"
-  "os/exec"
   "path/filepath"
   "strconv"
   "strings"
@@ -1195,11 +1194,83 @@ func publish(result buildResult) error {
   return nil
 }
 
+// githubAPIRequest 统一处理 GitHub API 请求、鉴权、重试和响应检查。
+func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
+  token := os.Getenv("GH_TOKEN")
+  if token == "" {
+    return nil, errors.New("GH_TOKEN is not set")
+  }
+  endpoint = strings.TrimLeft(endpoint, "/")
+  if endpoint == "" {
+    return nil, errors.New("GitHub API endpoint is empty")
+  }
+
+  var requestBody []byte
+  var err error
+  if payload != nil {
+    requestBody, err = json.Marshal(payload)
+    if err != nil {
+      return nil, err
+    }
+  }
+
+  url := "https://api.github.com/" + endpoint
+  var lastErr error
+  for attempt := 1; attempt <= maxHTTPAttempts; attempt++ {
+    req, err := http.NewRequest(method, url, bytes.NewReader(requestBody))
+    if err != nil {
+      return nil, err
+    }
+    req.Header.Set("Accept", "application/vnd.github+json")
+    req.Header.Set("Authorization", "Bearer "+token)
+    req.Header.Set("User-Agent", "GeoIP/1.0")
+    req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+    if payload != nil {
+      req.Header.Set("Content-Type", "application/json")
+    }
+
+    resp, err := client.Do(req)
+    if err != nil {
+      lastErr = err
+      if attempt < maxHTTPAttempts {
+        time.Sleep(time.Duration(attempt*2) * time.Second)
+        continue
+      }
+      break
+    }
+
+    const maxAPIResponseBytes = 4 * 1024 * 1024
+    data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
+    resp.Body.Close()
+    if readErr != nil {
+      lastErr = readErr
+      if attempt < maxHTTPAttempts {
+        time.Sleep(time.Duration(attempt*2) * time.Second)
+        continue
+      }
+      break
+    }
+    if len(data) > maxAPIResponseBytes {
+      return nil, errors.New("GitHub API response exceeds 4 MiB")
+    }
+    if retryableHTTPStatus(resp.StatusCode) && attempt < maxHTTPAttempts {
+      lastErr = fmt.Errorf("GitHub API %s %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(data)))
+      time.Sleep(httpRetryDelay(resp, attempt))
+      continue
+    }
+    if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+      return nil, fmt.Errorf("GitHub API %s %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(data)))
+    }
+    return data, nil
+  }
+  return nil, fmt.Errorf("GitHub API %s %s failed after %d attempts: %w", method, endpoint, maxHTTPAttempts, lastErr)
+}
+
 // --- mmdb 分支读取与数据库文件获取 ---
 func branchSHA(repo string) (string, bool, error) {
-  output, err := runGitHubCLI("api", "repos/"+repo+"/git/ref/heads/mmdb")
+  output, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/ref/heads/mmdb", nil)
   if err != nil {
-    if strings.Contains(string(output), "Not Found") || strings.Contains(string(output), "404") {
+    if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "Not Found") {
       return "", false, nil
     }
     return "", false, err
