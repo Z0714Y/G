@@ -256,10 +256,13 @@ func cnBuild(config map[string]any) databaseResult {
   }
   if hasCSV {
     var csvErr error
+    extract := func(path string) error {
+      return extractCSVArchive(path, paths)
+    }
     if csvURL != "" {
-      csvErr = downloadPrivateFile(csvURL, csvArchive, extractCSVArchive)
+      csvErr = downloadPrivateFile(csvURL, csvArchive, extract)
     } else {
-      csvErr = extractCSVArchive(csvArchive)
+      csvErr = extract(csvArchive)
     }
     if csvErr != nil {
       fmt.Fprintf(os.Stderr, "CN CSV archive skipped: %v\n", csvErr)
@@ -867,30 +870,36 @@ func asnBuild(config map[string]any) databaseResult {
 
 // --- MaxMind Country CSV 解压与文件检查 ---
 // extractCSVArchive 从下载的压缩包中安全提取构建所需的 GeoLite2 CSV 文件。
-func extractCSVArchive(archivePath string) error {
+func extractCSVArchive(archivePath string, paths [3]string) error {
   archive, err := zip.OpenReader(archivePath)
   if err != nil {
     return err
   }
   defer archive.Close()
 
-  wanted := map[string]bool{
-    "GeoLite2-Country-Locations-en.csv": false,
-    "GeoLite2-Country-Blocks-IPv4.csv": false,
-    "GeoLite2-Country-Blocks-IPv6.csv": false,
+  targets := map[string]string{
+    "GeoLite2-Country-Locations-en.csv": paths[0],
+    "GeoLite2-Country-Blocks-IPv4.csv": paths[1],
+    "GeoLite2-Country-Blocks-IPv6.csv": paths[2],
   }
-  targetDir := filepath.Join("geolite2")
-  if err := os.MkdirAll(targetDir, 0755); err != nil {
-    return err
+  extracted := make(map[string]bool, len(targets))
+  for name, path := range targets {
+    if path == "" || filepath.Base(path) != name {
+      return fmt.Errorf("invalid extraction path for %s", name)
+    }
+    if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+      return err
+    }
   }
 
   var totalSize uint64
   for _, file := range archive.File {
     base := filepath.Base(file.Name)
-    if _, ok := wanted[base]; !ok {
+    targetPath, ok := targets[base]
+    if !ok {
       continue
     }
-    if wanted[base] {
+    if extracted[base] {
       return fmt.Errorf("duplicate %s in archive", base)
     }
     if !archiveEntrySizeAllowed(totalSize, file.UncompressedSize64) {
@@ -900,7 +909,7 @@ func extractCSVArchive(archivePath string) error {
     if err != nil {
       return err
     }
-    target, err := os.Create(filepath.Join(targetDir, base))
+    target, err := os.Create(targetPath)
     if err != nil {
       reader.Close()
       return err
@@ -922,14 +931,14 @@ func extractCSVArchive(archivePath string) error {
       return fmt.Errorf("%s exceeds the archive extraction size limit", base)
     }
     totalSize += uint64(written)
-    wanted[base] = true
+    extracted[base] = true
   }
 
-  for name, found := range wanted {
-    if !found {
+  for name, path := range targets {
+    if !extracted[name] {
       return fmt.Errorf("missing %s in archive", name)
     }
-    info, err := os.Stat(filepath.Join(targetDir, name))
+    info, err := os.Stat(path)
     if err != nil || info.Size() < 100 {
       return fmt.Errorf("%s is missing or too small", name)
     }
