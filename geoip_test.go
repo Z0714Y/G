@@ -907,3 +907,38 @@ func TestCopyFileReplacesTargetAtomically(t *testing.T) {
     t.Fatalf("target = %q, want new database", data)
   }
 }
+
+
+func TestCNBuildSkipsFullyDisabledInputs(t *testing.T) {
+  config := map[string]any{
+    "input": []any{
+      map[string]any{
+        "database":"cn",
+        "type":"maxmindCountryMMDB",
+        "action":"use",
+        "enabled":false,
+        "args":map[string]any{"path":"./private/Country.mmdb"},
+      },
+      map[string]any{
+        "database":"cn",
+        "type":"maxmindGeoLite2CountryCSV",
+        "action":"add",
+        "enabled":false,
+        "args":map[string]any{"archive":"./private/Country.zip"},
+      },
+    },
+  }
+  var sources []sourceResult
+  result := cnBuild(config, &sources)
+  if !result.Disabled || result.Success || result.Error != "" {
+    t.Fatalf("cnBuild() = %+v, want disabled result", result)
+  }
+  if len(sources) != 3 {
+    t.Fatalf("source results = %+v, want three disabled entries", sources)
+  }
+  for _, source := range sources {
+    if source.Status != "disabled" {
+      t.Errorf("source %q status = %q, want disabled", source.Name, source.Status)
+    }
+  }
+}
