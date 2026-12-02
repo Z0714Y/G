@@ -127,7 +127,10 @@ func run() error {
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
 
   if !result.CN.Success && !result.ASN.Success {
-    return errors.New("both database builds failed")
+    if result.CN.Disabled && result.ASN.Disabled {
+      return nil
+    }
+    return errors.New("all enabled database builds failed")
   }
   if os.Getenv("GITHUB_ACTIONS") == "true" {
     if err := publish(result); err != nil {
@@ -379,7 +382,17 @@ func parseMaxMindCountryCSV(paths [3]string, bld *netipx.IPSetBuilder) (int, int
   if err != nil { return 0, 0, err }
   reader := csv.NewReader(file)
   reader.FieldsPerRecord = -1
-  if _, err := reader.Read(); err != nil { file.Close(); return 0, 0, err }
+  header, err := reader.Read()
+  if err != nil {
+    file.Close()
+    return 0, 0, err
+  }
+  if len(header) < 5 ||
+    strings.TrimPrefix(strings.TrimSpace(header[0]), "\ufeff") != "geoname_id" ||
+    strings.TrimSpace(header[4]) != "country_iso_code" {
+    file.Close()
+    return 0, 0, errors.New("invalid country locations CSV header")
+  }
   countries := map[string]string{}
   for {
     row, err := reader.Read()
@@ -412,7 +425,28 @@ func parseMaxMindBlocksCSV(path, family string, countries map[string]string, bld
   defer file.Close()
   reader := csv.NewReader(file)
   reader.FieldsPerRecord = -1
-  if _, err := reader.Read(); err != nil { return 0, err }
+  header, err := reader.Read()
+  if err != nil {
+    return 0, err
+  }
+  expected := []string{
+    "network",
+    "geoname_id",
+    "registered_country_geoname_id",
+    "represented_country_geoname_id",
+  }
+  if len(header) < len(expected) {
+    return 0, errors.New("invalid blocks CSV header")
+  }
+  for i, field := range expected {
+    value := strings.TrimSpace(header[i])
+    if i == 0 {
+      value = strings.TrimPrefix(value, "\ufeff")
+    }
+    if value != field {
+      return 0, errors.New("invalid blocks CSV header")
+    }
+  }
   count := 0
   for {
     row, err := reader.Read()
