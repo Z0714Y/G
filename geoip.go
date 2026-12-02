@@ -293,15 +293,19 @@ func cnBuild(config map[string]any) databaseResult {
 
     for offset, entry := range texts[start:end] {
       args, _ := entry["args"].(map[string]any)
+      name, _ := args["mark"].(string)
+      if name == "" {
+        name = fmt.Sprintf("source-%d", start+offset+1)
+      }
       family, _ := args["onlyIPType"].(string)
       if fetched[offset].err != nil {
-        fmt.Fprintf(os.Stderr, "CN %s source skipped: %v\n", family, fetched[offset].err)
+        fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, fetched[offset].err)
         continue
       }
       count, err := parseTextIPRanges(bld, fetched[offset].body, family)
       fetched[offset].body = nil
       if err != nil {
-        fmt.Fprintf(os.Stderr, "CN %s source skipped: %v\n", family, err)
+        fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err)
         continue
       }
       if family == "ipv4" && count > 0 {
