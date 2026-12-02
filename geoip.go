@@ -256,6 +256,7 @@ func cnBuild(config map[string]any) databaseResult {
       csvErr = extractCSVArchive(csvArchive)
     }
     if csvErr != nil {
+      fmt.Fprintf(os.Stderr, "CN CSV archive skipped: %v\n", csvErr)
       hasCSV = false
     }
   }
@@ -320,6 +321,7 @@ func cnBuild(config map[string]any) databaseResult {
   if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   hash, err := sha256File(out)
   if err != nil { return fail(err) }
+  return databaseResult{Success:true, Path:out, SHA256:hash}
 }
 
 type databaseOutput struct {
@@ -765,6 +767,7 @@ func asnBuild(config map[string]any) databaseResult {
   }
   hash, err := sha256File(target)
   if err != nil { return fail(err) }
+  return databaseResult{Success:true, Path:target, SHA256:hash}
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
