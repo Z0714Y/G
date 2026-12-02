@@ -881,3 +881,29 @@ func TestBuildStatus(t *testing.T) {
     })
   }
 }
+
+
+func TestCopyFileReplacesTargetAtomically(t *testing.T) {
+  dir := t.TempDir()
+  source := filepath.Join(dir, "source.mmdb")
+  target := filepath.Join(dir, "output", "asn.mmdb")
+  if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.WriteFile(source, []byte("new database"), 0644); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.WriteFile(target, []byte("old database"), 0644); err != nil {
+    t.Fatal(err)
+  }
+  if err := copyFile(source, target); err != nil {
+    t.Fatal(err)
+  }
+  data, err := os.ReadFile(target)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if string(data) != "new database" {
+    t.Fatalf("target = %q, want new database", data)
+  }
+}
