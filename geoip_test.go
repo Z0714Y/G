@@ -856,3 +856,28 @@ func TestASNBuildSkipsDisabledInput(t *testing.T) {
     t.Fatalf("asnBuild() = %+v, want disabled result", result)
   }
 }
+
+
+func TestBuildStatus(t *testing.T) {
+  tests := []struct {
+    name string
+    cn databaseResult
+    asn databaseResult
+    want string
+  }{
+    {name:"both succeed", cn:databaseResult{Success:true}, asn:databaseResult{Success:true}, want:"success"},
+    {name:"one succeeds and one is disabled", cn:databaseResult{Success:true}, asn:databaseResult{Disabled:true}, want:"success"},
+    {name:"partial failure", cn:databaseResult{Success:true}, asn:databaseResult{Error:"failed"}, want:"partial"},
+    {name:"disabled and failed", cn:databaseResult{Disabled:true}, asn:databaseResult{Error:"failed"}, want:"failed"},
+    {name:"both fail", cn:databaseResult{Error:"failed"}, asn:databaseResult{Error:"failed"}, want:"failed"},
+    {name:"both disabled", cn:databaseResult{Disabled:true}, asn:databaseResult{Disabled:true}, want:"disabled"},
+  }
+  for _, test := range tests {
+    t.Run(test.name, func(t *testing.T) {
+      got := buildStatus(buildResult{CN:test.cn, ASN:test.asn})
+      if got != test.want {
+        t.Fatalf("buildStatus() = %q, want %q", got, test.want)
+      }
+    })
+  }
+}
