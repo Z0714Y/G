@@ -237,6 +237,16 @@ func cnBuild(config map[string]any) databaseResult {
   if !hasCountryDB || cnDB == "" {
     return fail(errors.New("config.json: CN Country MMDB input is required"))
   }
+  if !hasCSV && len(texts) == 0 {
+    return fail(errors.New("config.json has no enabled CN data sources"))
+  }
+  if hasCSV && csvArchive == "" {
+    return fail(errors.New("config.json: CN CSV archive path is required"))
+  }
+  output, err := validateOutputConfig(config, "cn")
+  if err != nil {
+    return fail(err)
+  }
   if cnURL != "" {
     if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
       return fail(fmt.Errorf("Country.mmdb download: %w", err))
@@ -244,13 +254,7 @@ func cnBuild(config map[string]any) databaseResult {
   } else if err := validateCountryMMDB(cnDB); err != nil {
     return fail(fmt.Errorf("Country.mmdb: %w", err))
   }
-  if !hasCSV && len(texts) == 0 {
-    return fail(errors.New("config.json has no enabled CN data sources"))
-  }
   if hasCSV {
-    if csvArchive == "" {
-      return fail(errors.New("config.json: CN CSV archive path is required"))
-    }
     var csvErr error
     if csvURL != "" {
       csvErr = downloadPrivateFile(csvURL, csvArchive, extractCSVArchive)
@@ -262,9 +266,6 @@ func cnBuild(config map[string]any) databaseResult {
       hasCSV = false
     }
   }
-  output, err := validateOutputConfig(config, "cn")
-  if err != nil { return fail(err) }
-
   bld := new(netipx.IPSetBuilder)
   has4, has6 := false, false
   if hasCSV {
@@ -1187,7 +1188,6 @@ func writeJobSummary(result buildResult) {
   }
 }
 
-// --- 数据库发布模块 ---
 // --- 数据库发布总流程 ---
 // publish 发布构建成功且内容发生变化或启用强制发布的数据库，并更新 mmdb 分支。
 func publish(result buildResult) error {
