@@ -1161,7 +1161,7 @@ func writeJobSummary(result buildResult) {
 }
 
 // --- 数据库发布总流程 ---
-// publish 发布构建成功且内容发生变化或启用强制发布的数据库，并更新 mmdb 分支。
+// publish 仅发布构建成功且内容发生变化的数据库，并更新 mmdb 分支。
 func publish(result buildResult) error {
   repo := os.Getenv("GITHUB_REPOSITORY")
   if repo == "" || os.Getenv("GH_TOKEN") == "" {
