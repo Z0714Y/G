@@ -826,38 +826,7 @@ func asnBuild(config map[string]any) databaseResult {
     return fail(fmt.Errorf("ASN.mmdb: %w", err))
   }
   target := filepath.Join(output.OutputDir, output.OutputName)
-  if os.Getenv("FORCE_PUBLISH") == "true" {
-    sourceDB, err := maxminddb.Open(source)
-    if err != nil {
-      return fail(fmt.Errorf("ASN MMDB metadata: %w", err))
-    }
-    epoch := time.Now().Unix()
-    if epoch <= int64(sourceDB.Metadata.BuildEpoch) {
-      epoch = int64(sourceDB.Metadata.BuildEpoch) + 1
-    }
-    sourceDB.Close()
-    writer, err := mmdbwriter.Load(source, mmdbwriter.Options{BuildEpoch: epoch})
-    if err != nil {
-      return fail(fmt.Errorf("ASN MMDB load: %w", err))
-    }
-    temp := target + ".tmp"
-    file, err := os.Create(temp)
-    if err != nil {
-      return fail(err)
-    }
-    _, writeErr := writer.WriteTo(file)
-    closeErr := file.Close()
-    defer os.Remove(temp)
-    if writeErr != nil {
-      return fail(fmt.Errorf("ASN MMDB rewrite: %w", writeErr))
-    }
-    if closeErr != nil {
-      return fail(closeErr)
-    }
-    if err := os.Rename(temp, target); err != nil {
-      return fail(err)
-    }
-  } else if err := copyFile(source, target); err != nil {
+  if err := copyFile(source, target); err != nil {
     return fail(err)
   }
   if err := validateASNDatabase(target); err != nil {
@@ -1249,6 +1218,11 @@ func publish(result buildResult) error {
     curr[name] = data
   }
 
+  if shouldPublish["asn.mmdb"] {
+    timestamp := time.Now().In(time.FixedZone("UTC+8", 8*60*60)).Format("2006-01-02 15:04:05") + "\n"
+    curr["asn.updated"] = []byte(timestamp)
+  }
+
   // 手动执行始终创建新 commit；自动触发仅在数据库内容变化时提交。
   shouldCommit := force || shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
@@ -1417,7 +1391,7 @@ func createDatabaseCommit(repo, parent string, branchExists bool, databases map[
     Type string `json:"type"`
     SHA  string `json:"sha"`
   }
-  entries := make([]treeEntry, 0, 2)
+  entries := make([]treeEntry, 0, 3)
   addBlob := func(name string, data []byte) error {
     payload := map[string]string{
       "content": base64.StdEncoding.EncodeToString(data),
@@ -1440,7 +1414,7 @@ func createDatabaseCommit(repo, parent string, branchExists bool, databases map[
     return nil
   }
 
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+  for _, name := range []string{"cn.mmdb", "asn.mmdb", "asn.updated"} {
     if data, ok := databases[name]; ok {
       if err := addBlob(name, data); err != nil {
         return "", err
