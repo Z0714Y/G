@@ -362,61 +362,60 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   }
 
   type fetchedSource struct { body []byte; err error }
-  // 并发获取文本源，同时限制并发数量，避免请求过多占用网络资源。
-  fetched := make([]fetchedSource, len(texts))
-  sem := make(chan struct{}, maxSourceWorkers)
-  var wg sync.WaitGroup
-  for i, entry := range texts {
-    args, _ := entry["args"].(map[string]any)
-    uri, _ := args["uri"].(string)
-    wg.Add(1)
-    go func(i int, uri string) {
-      defer wg.Done()
-      sem <- struct{}{}
-      defer func(){ <-sem }()
-      fetched[i].body, fetched[i].err = fetchSource(uri, "", maxSourceBytes)
-    }(i, uri)
-  }
-  wg.Wait()
+  // 分批并发获取文本源，处理完一批后释放响应体，限制峰值内存占用。
+  for start := 0; start < len(texts); start += maxSourceWorkers {
+    end := min(start+maxSourceWorkers, len(texts))
+    fetched := make([]fetchedSource, end-start)
+    var wg sync.WaitGroup
+    for offset, entry := range texts[start:end] {
+      args, _ := entry["args"].(map[string]any)
+      uri, _ := args["uri"].(string)
+      wg.Add(1)
+      go func(offset int, uri string) {
+        defer wg.Done()
+        fetched[offset].body, fetched[offset].err = fetchSource(uri, "", maxSourceBytes)
+      }(offset, uri)
+    }
+    wg.Wait()
 
-  for i, entry := range texts {
-    args, _ := entry["args"].(map[string]any)
-    name, family := fmt.Sprintf("source-%d", i+1), ""
-    if value, ok := args["mark"].(string); ok && value != "" { name = value }
-    family, _ = args["onlyIPType"].(string)
-    // 单个可选数据源获取失败时记录错误并跳过，不影响其他数据源继续处理。
-    if fetched[i].err != nil {
-      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[i].err.Error()})
-      continue
-    }
-    parsed, err := parseTextIPRanges(bld, fetched[i].body, family)
-    if err == nil {
-      prev := prior4
-      if family == "ipv6" { prev = prior6 }
-      parsed.CrossDup, parsed.Overlap = comparePrefixes(parsed.Prefixes, prev)
-      if family == "ipv4" {
-        stats.CrossDuplicateIPv4 += parsed.CrossDup
-        stats.OverlapIPv4 += parsed.Overlap
-        uniq4 += parsed.Unique
-        prior4 = append(prior4, parsed.Prefixes...)
-      } else {
-        stats.CrossDuplicateIPv6 += parsed.CrossDup
-        stats.OverlapIPv6 += parsed.Overlap
-        uniq6 += parsed.Unique
-        prior6 = append(prior6, parsed.Prefixes...)
+    for offset, entry := range texts[start:end] {
+      args, _ := entry["args"].(map[string]any)
+      name, family := fmt.Sprintf("source-%d", start+offset+1), ""
+      if value, ok := args["mark"].(string); ok && value != "" { name = value }
+      family, _ = args["onlyIPType"].(string)
+      if fetched[offset].err != nil {
+        *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[offset].err.Error()})
+        continue
       }
-    }
-    if err != nil {
-      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Error:err.Error()})
-      continue
-    }
-    *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Duplicates:parsed.Duplicates, CrossDup:parsed.CrossDup, Overlap:parsed.Overlap})
-    if family == "ipv4" {
-      has4 = true
-      stats.InputIPv4 += parsed.Valid
-    } else if family == "ipv6" {
-      has6 = true
-      stats.InputIPv6 += parsed.Valid
+      parsed, err := parseTextIPRanges(bld, fetched[offset].body, family)
+      if err == nil {
+        prev := prior4
+        if family == "ipv6" { prev = prior6 }
+        parsed.CrossDup, parsed.Overlap = comparePrefixes(parsed.Prefixes, prev)
+        if family == "ipv4" {
+          stats.CrossDuplicateIPv4 += parsed.CrossDup
+          stats.OverlapIPv4 += parsed.Overlap
+          uniq4 += parsed.Unique
+          prior4 = append(prior4, parsed.Prefixes...)
+        } else {
+          stats.CrossDuplicateIPv6 += parsed.CrossDup
+          stats.OverlapIPv6 += parsed.Overlap
+          uniq6 += parsed.Unique
+          prior6 = append(prior6, parsed.Prefixes...)
+        }
+      }
+      if err != nil {
+        *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Error:err.Error()})
+        continue
+      }
+      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Duplicates:parsed.Duplicates, CrossDup:parsed.CrossDup, Overlap:parsed.Overlap})
+      if family == "ipv4" {
+        has4 = true
+        stats.InputIPv4 += parsed.Valid
+      } else if family == "ipv6" {
+        has6 = true
+        stats.InputIPv6 += parsed.Valid
+      }
     }
   }
   if !has4 || !has6 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%t, IPv6=%t", has4, has6)) }
