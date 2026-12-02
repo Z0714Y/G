@@ -1252,354 +1252,85 @@ func sha256File(path string) (string, error) {
 // --- 构建结果摘要输出 ---
 func writeJobSummary(result buildResult) {
   path := os.Getenv("GITHUB_STEP_SUMMARY")
-  if path == "" {
-    return
-  }
+  if path == "" { return }
   file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
-  if err != nil {
-    return
-  }
+  if err != nil { return }
   defer file.Close()
-
-  status := map[string]string{
-    "success": "Success",
-    "partial": "Partial Success",
-    "failed": "Failed",
-    "disabled": "Disabled",
-  }[buildStatus(result)]
-  fmt.Fprintf(file, "## GeoIP build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
-  writeDatabaseSummary(file, "cn.mmdb", result.CN)
-  writeDatabaseSummary(file, "asn.mmdb", result.ASN)
+  fmt.Fprintf(file, "## GeoIP\n\n- Status: `%s`\n- Trigger: `%s`\n", buildStatus(result), result.Trigger)
+  for _, item := range []struct { name string; data databaseResult }{
+    {"cn.mmdb", result.CN}, {"asn.mmdb", result.ASN},
+  } {
+    status := "failed"
+    if item.data.Success { status = "success" } else if item.data.Disabled { status = "disabled" }
+    fmt.Fprintf(file, "- %s: %s", item.name, status)
+    if item.data.Size > 0 { fmt.Fprintf(file, " (%d bytes)", item.data.Size) }
+    if item.data.Error != "" { fmt.Fprintf(file, " — %s", item.data.Error) }
+    fmt.Fprintln(file)
+  }
   successful, skipped, disabled := 0, 0, 0
   for _, source := range result.Sources {
-    switch source.Status {
-    case "success":
-      successful++
-    case "disabled":
-      disabled++
-    default:
-      skipped++
-    }
+    switch source.Status { case "success": successful++; case "disabled": disabled++; default: skipped++ }
   }
   fmt.Fprintf(file, "\nCN sources: %d successful, %d skipped, %d disabled\n", successful, skipped, disabled)
-  if stats := result.CN.Stats; stats != nil {
-    fmt.Fprintln(file, "\n### 中国 IP 网段统计")
-    writeCNStats(file, stats)
-  }
-  fmt.Fprintln(file, "\n### 数据来源明细")
-  fmt.Fprintln(file, "| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 来源内重复 | 跨来源重复 | 重叠网段 | 无效条目 |")
-  fmt.Fprintln(file, "|---|---|---|---:|---:|---:|---:|---:|---:|")
   for _, source := range result.Sources {
-    fmt.Fprintf(file, "| %s | %s | %s | %d | %d | %d | %d | %d | %d |\n", source.Name, source.Family, source.Status, source.Count, source.Unique, source.Duplicates, source.CrossDup, source.Overlap, source.Invalid)
-    if source.Error != "" { fmt.Fprintf(file, "\n- %s: %s\n", source.Name, source.Error) }
+    if source.Error != "" { fmt.Fprintf(file, "- %s (%s): %s\n", source.Name, source.Family, source.Error) }
   }
 }
 
-func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string, now time.Time) string {
-  var report strings.Builder
-  status := map[string]string{
-    "success": "成功",
-    "partial": "部分成功",
-    "failed": "失败",
-    "disabled": "已禁用",
-  }[buildStatus(result)]
-
-  trigger := result.Trigger
-  switch trigger {
-  case "workflow_dispatch":
-    trigger = "手动触发"
-  case "schedule":
-    trigger = "定时触发"
-  }
-
-  now = now.In(time.FixedZone("CST", 8*60*60))
-  fmt.Fprintln(&report, "# GeoIP 构建报告")
-  fmt.Fprintf(&report, "\n- 构建时间：%s（北京时间）\n- 触发方式：`%s`\n- 构建状态：**%s**\n", now.Format("2006-01-02 15:04:05"), trigger, status)
-  if runID := os.Getenv("GITHUB_RUN_ID"); runID != "" && repo != "" {
-    server := os.Getenv("GITHUB_SERVER_URL")
-    if server == "" {
-      server = "https://github.com"
-    }
-    fmt.Fprintf(&report, "- 工作流运行：[%s](%s/%s/actions/runs/%s)\n", runID, server, repo, runID)
-  }
-
-  fmt.Fprintln(&report, "\n## 数据库结果")
-  writeDatabaseReport(&report, "cn.mmdb", result.CN)
-  writeDatabaseReport(&report, "asn.mmdb", result.ASN)
-  if len(updatedFiles) > 0 {
-    fmt.Fprintf(&report, "\n- 本次更新：%s\n", strings.Join(updatedFiles, ", "))
-  } else {
-    fmt.Fprintln(&report, "\n- 本次更新：无")
-  }
-  if releaseTag != "" {
-    fmt.Fprintf(&report, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repo, releaseTag)
-  } else {
-    fmt.Fprintln(&report, "- Release 版本：无")
-  }
-
-  if stats := result.CN.Stats; stats != nil {
-    fmt.Fprintln(&report, "\n## 中国 IP 网段统计")
-    fmt.Fprintln(&report)
-    writeCNStats(&report, stats)
-  }
-
-  fmt.Fprintln(&report, "\n## 数据来源明细")
-  fmt.Fprintln(&report, "\n| 数据来源 | 地址类型 | 状态 | 有效原始条目 | 归一化网段 | 来源内重复 | 跨来源重复 | 重叠网段 | 无效条目 |")
-  fmt.Fprintln(&report, "|---|---|---|---:|---:|---:|---:|---:|---:|")
-  for _, source := range result.Sources {
-    name := strings.ReplaceAll(source.Name, "|", "\\|")
-    family := source.Family
-    if family == "ipv4" {
-      family = "IPv4"
-    } else if family == "ipv6" {
-      family = "IPv6"
-    }
-    sourceStatus := source.Status
-    switch sourceStatus {
-    case "success":
-      sourceStatus = "成功"
-    case "failed":
-      sourceStatus = "失败"
-    case "skipped":
-      sourceStatus = "跳过"
-    case "disabled":
-      sourceStatus = "已禁用"
-    }
-    fmt.Fprintf(&report, "| %s | %s | %s | %d | %d | %d | %d | %d | %d |\n", name, family, sourceStatus, source.Count, source.Unique, source.Duplicates, source.CrossDup, source.Overlap, source.Invalid)
-    if source.Error != "" {
-      fmt.Fprintf(&report, "\n- %s：错误：%s\n", name, strings.ReplaceAll(source.Error, "\n", " "))
-    }
-  }
-  return report.String()
-}
-
-func writeCNStats(w io.Writer, stats *cnBuildStats) {
-  fmt.Fprintln(w, "| 统计项目 | IPv4 | IPv6 |")
-  fmt.Fprintln(w, "|---|---:|---:|")
-  fmt.Fprintf(w, "| MaxMind 原始网段数 | %d | %d |\n", stats.MaxMindIPv4, stats.MaxMindIPv6)
-  fmt.Fprintf(w, "| 所有来源有效原始网段数 | %d | %d |\n", stats.InputIPv4, stats.InputIPv6)
-  fmt.Fprintf(w, "| 排除特殊网段前合并数量 | %d | %d |\n", stats.MergedIPv4, stats.MergedIPv6)
-  fmt.Fprintf(w, "| 跨来源完全重复网段 | %d | %d |\n", stats.CrossDuplicateIPv4, stats.CrossDuplicateIPv6)
-  fmt.Fprintf(w, "| 跨来源部分重叠网段 | %d | %d |\n", stats.OverlapIPv4, stats.OverlapIPv6)
-  fmt.Fprintf(w, "| 网段重叠及 CIDR 归并减少网段 | %d | %d |\n", stats.AggregationIPv4, stats.AggregationIPv6)
-  fmt.Fprintf(w, "| 与特殊网段重叠的中国网段数 | %d | %d |\n", stats.PrivateOverlapIPv4, stats.PrivateOverlapIPv6)
-  fmt.Fprintf(w, "| 特殊及保留网段数量 | %d | %d |\n", stats.PrivateIPv4, stats.PrivateIPv6)
-  fmt.Fprintf(w, "| 最终中国网段数 | %d | %d |\n", stats.FinalIPv4, stats.FinalIPv6)
-}
-
-func writeDatabaseReport(report *strings.Builder, name string, result databaseResult) {
-  status := "失败"
-  if result.Success {
-    status = "成功"
-  } else if result.Disabled {
-    status = "已禁用"
-  }
-  fmt.Fprintf(report, "- **%s**：%s", name, status)
-  if result.Size > 0 {
-    fmt.Fprintf(report, " — 大小：%d 字节（%.1f KiB）", result.Size, float64(result.Size)/1024)
-  }
-  if result.SHA256 != "" {
-    fmt.Fprintf(report, " — SHA-256：`%s`", result.SHA256)
-  }
-  if result.Error != "" {
-    fmt.Fprintf(report, " — 错误：%s", strings.ReplaceAll(result.Error, "\n", " "))
-  }
-  fmt.Fprintln(report)
-}
-
-func writeDatabaseSummary(file *os.File, name string, result databaseResult) {
-  status := "Failed"
-  if result.Success {
-    status = "Success"
-  } else if result.Disabled {
-    status = "Disabled"
-  }
-  fmt.Fprintf(file, "- **%s**: %s", name, status)
-  if result.Size > 0 {
-    fmt.Fprintf(file, " — Size: %d bytes (%.1f KiB)", result.Size, float64(result.Size)/1024)
-  }
-  if result.SHA256 != "" {
-    fmt.Fprintf(file, " — SHA-256: `%s`", result.SHA256)
-  }
-  if result.Error != "" {
-    fmt.Fprintf(file, " — %s", result.Error)
-  }
-  fmt.Fprintln(file)
-}
-
-// --- 数据库发布模块 ---
-// --- GitHub Release 数据结构 ---
-type releaseAsset struct {
-  Name   string `json:"name"`
-  Digest string `json:"digest"`
-}
-
-type githubRelease struct {
-  ID      int64          `json:"id"`
-  TagName string         `json:"tag_name"`
-  Draft   bool           `json:"draft"`
-  Body    string         `json:"body"`
-  Assets  []releaseAsset `json:"assets"`
-}
-
+// --- 数据库发布模块 ---// --- 数据库发布模块 ---
 // --- 数据库发布总流程：比对、恢复、提交与发布 ---
-// publish 发布构建成功且内容发生变化或启用强制发布的数据库，并协调 mmdb 分支与 Release。
+// publish 发布构建成功且内容发生变化或启用强制发布的数据库，并更新 mmdb 分支。
 func publish(result buildResult) error {
   repo := os.Getenv("GITHUB_REPOSITORY")
-  if repo == "" || os.Getenv("GH_TOKEN") == "" {
-    return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
-  }
-
+  if repo == "" || os.Getenv("GH_TOKEN") == "" { return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required") }
   branchSHA, branchExists, err := branchSHA(repo)
-  if err != nil {
-    return err
-  }
-
-  published := make(map[string][]byte, 2)
+  if err != nil { return err }
   curr := make(map[string][]byte, 2)
   oldHashes := make(map[string]string, 2)
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
-      if err != nil {
-        return err
-      }
-      if found {
-        published[name] = data
-        curr[name] = data
-        oldHashes[name] = sha256Bytes(data)
-      }
+      if err != nil { return err }
+      if found { curr[name] = data; oldHashes[name] = sha256Bytes(data) }
     }
   }
-
-  built := map[string]databaseResult{
-    "cn.mmdb": result.CN,
-    "asn.mmdb": result.ASN,
-  }
+  built := map[string]databaseResult{"cn.mmdb": result.CN, "asn.mmdb": result.ASN}
   force := os.Getenv("FORCE_PUBLISH") == "true"
   shouldPublish := make(map[string]bool, 2)
-  releaseFiles := make([]string, 0, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
-    if !item.Success {
-      continue
-    }
+    if !item.Success { continue }
     data, err := os.ReadFile(item.Path)
-    if err != nil {
-      return err
-    }
-    if sha256Bytes(data) != item.SHA256 {
-      return fmt.Errorf("%s changed after validation", name)
-    }
-    if force || item.SHA256 != oldHashes[name] {
-      shouldPublish[name] = true
-      releaseFiles = append(releaseFiles, name)
-    }
+    if err != nil { return err }
+    if sha256Bytes(data) != item.SHA256 { return fmt.Errorf("%s changed after validation", name) }
+    if force || item.SHA256 != oldHashes[name] { shouldPublish[name] = true }
     curr[name] = data
   }
-
-  releaseList, err := fetchReleases(repo)
-  if err != nil {
-    return err
-  }
-
-  recovered := 0
-  for _, rel := range releaseList {
-    if !rel.Draft || hasPublishedDuplicate(rel, releaseList) || !releaseAssetsMatch(rel, published) {
-      continue
-    }
-    if err := publishRelease(repo, rel.ID); err != nil {
-      return err
-    }
-    recovered = 1
-    break
-  }
-
-  var releaseTag string
-  var pendingRelease githubRelease
-  hasPendingRelease := false
-  if len(releaseFiles) > 0 {
-    pendingRelease, hasPendingRelease = findMatchingDraftRelease(releaseList, releaseFiles, built)
-    if hasPendingRelease {
-      releaseTag = pendingRelease.TagName
-    } else {
-      releaseTag = nextReleaseTag(releaseList)
-      notes := buildReleaseNotes(result, releaseFiles)
-      args := []string{"release", "create", releaseTag}
-      for _, name := range releaseFiles {
-        args = append(args, filepath.Join("output", name))
-      }
-      args = append(args, "--draft", "--title", releaseTag, "--notes", notes)
-      if _, err := runGitHubCLI(args...); err != nil {
-        return err
-      }
-      releaseList, err = fetchReleases(repo)
-      if err != nil {
-        return err
-      }
-      pendingRelease, hasPendingRelease = findRelease(releaseList, releaseTag, true)
-      if !hasPendingRelease {
-        return fmt.Errorf("draft Release %s was not found after creation", releaseTag)
-      }
-    }
-  }
-
-  // 只要有一个数据库需要发布，就同步更新报告，确保报告与本次发布内容一致。
   shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
-    report := mkReport(result, repo, releaseTag, releaseFiles, time.Now())
-    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr, []byte(report))
-    if err != nil {
-      return err
-    }
-    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil {
-      return err
-    }
+    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr)
+    if err != nil { return err }
+    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil { return err }
   }
-
-  if hasPendingRelease {
-    if err := publishRelease(repo, pendingRelease.ID); err != nil {
-      return err
-    }
-  }
-
   cdnFailed := false
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if !shouldPublish[name] {
-      continue
-    }
+    if !shouldPublish[name] { continue }
     url := "https://purge.jsdelivr.net/gh/" + repo + "@mmdb/" + name
     _, status, err := fetchHTTP(url, "", nil, 1<<20)
-    if err != nil || status < 200 || status >= 300 {
-      cdnFailed = true
-    }
+    if err != nil || status < 200 || status >= 300 { cdnFailed = true }
   }
-
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
     if err == nil {
       branchStatus := "unchanged"
-      if shouldCommit {
-        branchStatus = "committed"
-      }
-      fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n- Recovered pending Releases: %d\n", branchStatus, recovered)
-      if releaseTag != "" {
-        fmt.Fprintf(file, "- Release 版本：[%s](https://github.com/%s/releases/tag/%s)\n", releaseTag, repo, releaseTag)
-      } else {
-        fmt.Fprintln(file, "- Release 版本： not created (no database selected for publication)")
-      }
-      if cdnFailed {
-        fmt.Fprintln(file, "- jsDelivr purge: failed")
-      } else {
-        fmt.Fprintln(file, "- jsDelivr purge: success")
-      }
+      if shouldCommit { branchStatus = "committed" }
+      fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n", branchStatus)
+      if cdnFailed { fmt.Fprintln(file, "- jsDelivr purge: failed") } else { fmt.Fprintln(file, "- jsDelivr purge: success") }
       file.Close()
     }
   }
-  if cdnFailed {
-    fmt.Fprintln(os.Stderr, "jsDelivr purge failed; database publication remains valid")
-  }
+  if cdnFailed { fmt.Fprintln(os.Stderr, "jsDelivr purge failed; database publication remains valid") }
   return nil
 }
 
@@ -1645,86 +1376,37 @@ func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
 }
 
 // createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit，将本次选中的数据库及构建报告写入提交。
-func createDatabaseCommit(repo, parent string, branchExists bool, databases map[string][]byte, report []byte) (string, error) {
-  type treeEntry struct {
-    Path string `json:"path"`
-    Mode string `json:"mode"`
-    Type string `json:"type"`
-    SHA  string `json:"sha"`
-  }
-  entries := make([]treeEntry, 0, 3)
+func createDatabaseCommit(repo, parent string, branchExists bool, databases map[string][]byte) (string, error) {
+  type treeEntry struct { Path string `json:"path"`; Mode string `json:"mode"`; Type string `json:"type"`; SHA string `json:"sha"` }
+  entries := make([]treeEntry, 0, 2)
   addBlob := func(name string, data []byte) error {
-    payload := map[string]string{
-      "content": base64.StdEncoding.EncodeToString(data),
-      "encoding": "base64",
-    }
+    payload := map[string]string{"content": base64.StdEncoding.EncodeToString(data), "encoding": "base64"}
     output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/blobs", payload)
-    if err != nil {
-      return err
-    }
-    var blob struct {
-      SHA string `json:"sha"`
-    }
-    if err := json.Unmarshal(output, &blob); err != nil {
-      return err
-    }
-    if blob.SHA == "" {
-      return fmt.Errorf("GitHub did not return the %s blob SHA", name)
-    }
-    entries = append(entries, treeEntry{Path: name, Mode: "100644", Type: "blob", SHA: blob.SHA})
+    if err != nil { return err }
+    var blob struct { SHA string `json:"sha"` }
+    if err := json.Unmarshal(output, &blob); err != nil { return err }
+    if blob.SHA == "" { return fmt.Errorf("GitHub did not return the %s blob SHA", name) }
+    entries = append(entries, treeEntry{Path:name, Mode:"100644", Type:"blob", SHA:blob.SHA})
     return nil
   }
-
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     if data, ok := databases[name]; ok {
-      if err := addBlob(name, data); err != nil {
-        return "", err
-      }
+      if err := addBlob(name, data); err != nil { return "", err }
     }
   }
-  if len(report) == 0 {
-    return "", errors.New("build report is empty")
-  }
-  if err := addBlob("report.md", report); err != nil {
-    return "", err
-  }
-
-  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree": entries})
-  if err != nil {
-    return "", err
-  }
-  var tree struct {
-    SHA string `json:"sha"`
-  }
-  if err := json.Unmarshal(treeOutput, &tree); err != nil {
-    return "", err
-  }
-  if tree.SHA == "" {
-    return "", errors.New("GitHub did not return the database tree SHA")
-  }
-
-  payload := map[string]any{
-    "message": "Update MMDB databases and report",
-    "tree": tree.SHA,
-  }
-  if branchExists {
-    payload["parents"] = []string{parent}
-  } else {
-    payload["parents"] = []string{}
-  }
+  if len(entries) == 0 { return "", errors.New("no database files to commit") }
+  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree":entries})
+  if err != nil { return "", err }
+  var tree struct { SHA string `json:"sha"` }
+  if err := json.Unmarshal(treeOutput, &tree); err != nil { return "", err }
+  if tree.SHA == "" { return "", errors.New("GitHub did not return the database tree SHA") }
+  payload := map[string]any{"message":"Update MMDB databases", "tree":tree.SHA}
+  if branchExists { payload["parents"] = []string{parent} } else { payload["parents"] = []string{} }
   commitOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/commits", payload)
-  if err != nil {
-    return "", err
-  }
-  var commit struct {
-    SHA string `json:"sha"`
-  }
-  if err := json.Unmarshal(commitOutput, &commit); err != nil {
-    return "", err
-  }
-  if commit.SHA == "" {
-    return "", errors.New("GitHub did not return the database commit SHA")
-  }
+  if err != nil { return "", err }
+  var commit struct { SHA string `json:"sha"` }
+  if err := json.Unmarshal(commitOutput, &commit); err != nil { return "", err }
+  if commit.SHA == "" { return "", errors.New("GitHub did not return the database commit SHA") }
   return commit.SHA, nil
 }
 
@@ -1737,257 +1419,6 @@ func pushDatabaseBranch(repo string, exists bool, newSHA string) error {
   payload := map[string]string{"ref": "refs/heads/mmdb", "sha": newSHA}
   _, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/refs", payload)
   return err
-}
-
-// --- Release 查询与版本标签管理 ---
-func fetchReleases(repo string) ([]githubRelease, error) {
-  output, err := runGitHubCLI("api", "--paginate", "--slurp", "repos/"+repo+"/releases?per_page=100")
-  if err != nil {
-    return nil, err
-  }
-  var pages []json.RawMessage
-  if err := json.Unmarshal(output, &pages); err != nil {
-    return nil, err
-  }
-  releases := make([]githubRelease, 0)
-  for _, page := range pages {
-    var items []githubRelease
-    if err := json.Unmarshal(page, &items); err != nil {
-      return nil, err
-    }
-    releases = append(releases, items...)
-  }
-  return releases, nil
-}
-
-func nextReleaseTag(releases []githubRelease) string {
-  now := time.Now().In(time.FixedZone("CST", 8*60*60))
-  return nextReleaseTagAt(releases, now)
-}
-
-// nextReleaseTagAt 生成累计序号和当日序号，同时兼容旧版四段式标签。
-func nextReleaseTagAt(releases []githubRelease, now time.Time) string {
-  date := now.Format("2006.01.02")
-  dailyMax := make(map[string]int)
-  legacyDailyMax := make(map[string]int)
-  cumulativeMax, cumulativeDate := 0, ""
-
-  for _, rel := range releases {
-    releaseDate, cumulative, daily, ok := parseReleaseTag(rel.TagName)
-    if !ok {
-      continue
-    }
-    if daily > dailyMax[releaseDate] {
-      dailyMax[releaseDate] = daily
-    }
-    if cumulative == 0 && daily > legacyDailyMax[releaseDate] {
-      legacyDailyMax[releaseDate] = daily
-    }
-    if cumulative > 0 && (cumulative > cumulativeMax || cumulative == cumulativeMax && releaseDate > cumulativeDate) {
-      cumulativeMax, cumulativeDate = cumulative, releaseDate
-    }
-  }
-
-  cumulativeTotal := cumulativeMax
-  for releaseDate, daily := range legacyDailyMax {
-    if releaseDate > cumulativeDate {
-      cumulativeTotal += daily
-    }
-  }
-
-  return fmt.Sprintf("%s.%d.%d", date, cumulativeTotal+1, dailyMax[date]+1)
-}
-
-func parseReleaseTag(tag string) (string, int, int, bool) {
-  tag = strings.TrimPrefix(tag, "v")
-  parts := strings.Split(tag, ".")
-  if len(parts) != 4 && len(parts) != 5 {
-    return "", 0, 0, false
-  }
-
-  date := strings.Join(parts[:3], ".")
-  if _, err := time.Parse("2006.01.02", date); err != nil {
-    return "", 0, 0, false
-  }
-
-  if len(parts) == 4 {
-    daily, err := strconv.Atoi(parts[3])
-    if err != nil || daily < 1 {
-      return "", 0, 0, false
-    }
-    return date, 0, daily, true
-  }
-
-  cumulative, err := strconv.Atoi(parts[3])
-  if err != nil || cumulative < 1 {
-    return "", 0, 0, false
-  }
-  daily, err := strconv.Atoi(parts[4])
-  if err != nil || daily < 1 {
-    return "", 0, 0, false
-  }
-  return date, cumulative, daily, true
-}
-
-func buildReleaseNotes(result buildResult, files []string) string {
-  now := time.Now().In(time.FixedZone("CST", 8*60*60))
-  notes := fmt.Sprintf("Build time: %s CST\nTrigger: %s\n", now.Format("2006-01-02 15:04:05"), result.Trigger)
-  for _, name := range files {
-    item := result.CN
-    if name == "asn.mmdb" {
-      item = result.ASN
-    }
-    notes += fmt.Sprintf("%s SHA-256: %s\n", name, item.SHA256)
-  }
-  return notes
-}
-
-func findRelease(releases []githubRelease, tag string, draft bool) (githubRelease, bool) {
-  for _, rel := range releases {
-    if rel.TagName == tag && rel.Draft == draft {
-      return rel, true
-    }
-  }
-  return githubRelease{}, false
-}
-
-func findMatchingDraftRelease(releases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
-  for _, rel := range releases {
-    if !rel.Draft || hasPublishedDuplicate(rel, releases) || !validReleaseTag(rel.TagName) || len(rel.Assets) != len(files) {
-      continue
-    }
-    expected := make(map[string]string, len(files))
-    for _, name := range files {
-      expected[name] = built[name].SHA256
-    }
-    if !releaseNotesMatchHashes(rel, expected) || !releaseAssetsMatchHashes(rel, expected) {
-      continue
-    }
-    return rel, true
-  }
-  return githubRelease{}, false
-}
-
-func releaseAssetsMatch(rel githubRelease, databases map[string][]byte) bool {
-  if !validReleaseTag(rel.TagName) || len(rel.Assets) == 0 || len(rel.Assets) > 2 {
-    return false
-  }
-  expected := releaseNoteDigests(rel.Body)
-  if len(expected) != len(rel.Assets) {
-    return false
-  }
-  for name, digest := range expected {
-    data, ok := databases[name]
-    if !ok || digest != sha256Bytes(data) {
-      return false
-    }
-  }
-  return releaseAssetsMatchHashes(rel, expected)
-}
-
-func releaseNotesMatchHashes(rel githubRelease, expected map[string]string) bool {
-  notes := releaseNoteDigests(rel.Body)
-  if len(notes) != len(expected) {
-    return false
-  }
-  for name, digest := range expected {
-    if notes[name] != digest {
-      return false
-    }
-  }
-  return true
-}
-
-func releaseAssetsMatchHashes(rel githubRelease, expected map[string]string) bool {
-  if len(expected) == 0 || len(rel.Assets) != len(expected) {
-    return false
-  }
-  for _, asset := range rel.Assets {
-    digest, ok := expected[asset.Name]
-    if !ok || asset.Digest != "sha256:"+digest {
-      return false
-    }
-    delete(expected, asset.Name)
-  }
-  return len(expected) == 0
-}
-
-func releaseNoteDigests(body string) map[string]string {
-  digests := make(map[string]string, 2)
-  for _, line := range strings.Split(body, "\n") {
-    for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-      value, ok := strings.CutPrefix(strings.TrimSpace(line), name+" SHA-256: ")
-      if !ok {
-        continue
-      }
-      digest := strings.TrimSpace(value)
-      decoded, err := hex.DecodeString(digest)
-      if err == nil && len(decoded) == sha256.Size {
-        digests[name] = digest
-      }
-    }
-  }
-  return digests
-}
-
-func validReleaseTag(tag string) bool {
-  _, _, _, ok := parseReleaseTag(tag)
-  return ok
-}
-
-func hasPublishedDuplicate(rel githubRelease, releases []githubRelease) bool {
-  for _, other := range releases {
-    if other.Draft || len(other.Assets) != len(rel.Assets) || len(other.Assets) == 0 {
-      continue
-    }
-    expected := make(map[string]string, len(other.Assets))
-    for _, asset := range other.Assets {
-      expected[asset.Name] = asset.Digest
-    }
-    matched := true
-    for _, asset := range rel.Assets {
-      if expected[asset.Name] != asset.Digest {
-        matched = false
-        break
-      }
-      delete(expected, asset.Name)
-    }
-    if matched && len(expected) == 0 {
-      return true
-    }
-  }
-  return false
-}
-
-// --- Release 草稿发布与 GitHub API 请求 ---
-func publishRelease(repo string, id int64) error {
-  _, err := githubAPIRequest(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repo, id), map[string]bool{"draft": false})
-  return err
-}
-
-func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
-  args := []string{"api", "--method", method, endpoint, "--input", "-"}
-  data, err := json.Marshal(payload)
-  if err != nil {
-    return nil, err
-  }
-  return runGitHubCLIWithInput(data, args...)
-}
-
-func runGitHubCLI(args ...string) ([]byte, error) {
-  return runGitHubCLIWithInput(nil, args...)
-}
-
-func runGitHubCLIWithInput(input []byte, args ...string) ([]byte, error) {
-  cmd := exec.Command("gh", args...)
-  if input != nil {
-    cmd.Stdin = bytes.NewReader(input)
-  }
-  output, err := cmd.CombinedOutput()
-  if err != nil {
-    return output, fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
-  }
-  return output, nil
 }
 
 // --- GitHub 命令封装与数据哈希 ---
