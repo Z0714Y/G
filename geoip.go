@@ -518,9 +518,6 @@ var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
   return bld.IPSet()
 })
 
-func prefixesOverlap(first, second netip.Prefix) bool {
-  return first.Contains(second.Addr()) || second.Contains(first.Addr())
-}
 
 // --- CN MMDB 写入与校验 ---
 // buildCNDatabase 将已完成 PRIVATE 排除处理的 CN 网段写入 MMDB，并追加 PRIVATE 分类。
