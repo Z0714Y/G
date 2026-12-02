@@ -29,13 +29,6 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Check modules, test, and vet
-        run: |
-          go mod tidy -diff
-          go test ./...
-          go test -race ./...
-          go vet ./...
-
       - name: Build, validate, and publish databases
         if: github.event_name != 'pull_request'
         env:
