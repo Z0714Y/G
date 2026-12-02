@@ -18,13 +18,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout GeoIP
-        uses: actions/checkout@v6.0.2
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.TOKEN }}
 
       - name: Set up Go
-        uses: actions/setup-go@v6.3.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -35,7 +35,6 @@ jobs:
           go test ./...
           go test -race ./...
           go vet ./...
-
 
       - name: Build, validate, and publish databases
         if: github.event_name != 'pull_request'
