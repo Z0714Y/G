@@ -17,7 +17,6 @@ import (
   "os"
   "os/exec"
   "path/filepath"
-  "sort"
   "strconv"
   "strings"
   "sync"
@@ -31,57 +30,12 @@ import (
 )
 
 // --- 构建结果与报告数据结构 ---
-type sourceResult struct {
-  Name    string `json:"name"`
-  Family  string `json:"family"`
-  Status  string `json:"status"`
-  Count   int    `json:"valid"`
-  Unique  int    `json:"normalized_prefixes"`
-  Invalid       int    `json:"invalid"`
-  Duplicates    int    `json:"same_source_duplicates"`
-  CrossDup      int    `json:"cross_source_duplicates"`
-  Overlap       int    `json:"overlapping_prefixes"`
-  Error         string `json:"error,omitempty"`
-}
-
-type rangeStats struct {
-  Valid      int
-  Unique     int
-  Invalid    int
-  Duplicates int
-  CrossDup   int
-  Overlap    int
-  Prefixes   []netip.Prefix
-}
-
-type cnBuildStats struct {
-  MaxMindIPv4          int   `json:"maxmind_ipv4"`
-  MaxMindIPv6          int   `json:"maxmind_ipv6"`
-  InputIPv4            int   `json:"input_ipv4"`
-  InputIPv6            int   `json:"input_ipv6"`
-  MergedIPv4           int   `json:"merged_ipv4"`
-  MergedIPv6           int   `json:"merged_ipv6"`
-  CrossDuplicateIPv4   int   `json:"cross_duplicate_ipv4"`
-  CrossDuplicateIPv6   int   `json:"cross_duplicate_ipv6"`
-  OverlapIPv4          int   `json:"overlap_ipv4"`
-  OverlapIPv6          int   `json:"overlap_ipv6"`
-  AggregationIPv4      int   `json:"aggregation_reduction_ipv4"`
-  AggregationIPv6      int   `json:"aggregation_reduction_ipv6"`
-  PrivateOverlapIPv4   int   `json:"private_overlap_ipv4"`
-  PrivateOverlapIPv6   int   `json:"private_overlap_ipv6"`
-  PrivateIPv4          int   `json:"private_ipv4"`
-  PrivateIPv6          int   `json:"private_ipv6"`
-  FinalIPv4            int   `json:"final_ipv4"`
-  FinalIPv6            int   `json:"final_ipv6"`
-}
-
 type databaseResult struct {
   Success  bool          `json:"success"`
   Disabled bool          `json:"disabled,omitempty"`
   Path     string        `json:"path,omitempty"`
   SHA256  string        `json:"sha256,omitempty"`
   Error   string        `json:"error,omitempty"`
-  Stats   *cnBuildStats `json:"stats,omitempty"`
   Size    int64         `json:"size_bytes,omitempty"`
 }
 
@@ -89,7 +43,6 @@ type buildResult struct {
   Trigger string         `json:"trigger"`
   CN      databaseResult `json:"cn"`
   ASN     databaseResult `json:"asn"`
-  Sources []sourceResult `json:"sources"`
 }
 
 func buildStatus(result buildResult) string {
@@ -160,7 +113,7 @@ func run() error {
       result.CN = databaseResult{Error: configErr.Error()}
       return
     }
-    result.CN = cnBuild(config, &result.Sources)
+    result.CN = cnBuild(config)
   }()
   go func() {
     defer wg.Done()
@@ -202,9 +155,8 @@ func readGeoIPConfig() (map[string]any, error) {
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
 // cnBuild 汇总已启用的中国 IP 数据源，统计网段并构建、校验最终数据库。
-func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
-  stats := new(cnBuildStats)
-  fail := func(err error) databaseResult { return databaseResult{Error: err.Error(), Stats:stats} }
+func cnBuild(config map[string]any) databaseResult {
+  fail := func(err error) databaseResult { return databaseResult{Error: err.Error()} }
   inputs, ok := config["input"].([]any)
   if !ok {
     return fail(errors.New("config.json: input must be an array"))
@@ -218,11 +170,6 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   hasCSV, hasPriv, hasCountryDB := false, false, false
   enabledInputs := 0
   cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
-  skipCSV := func(err error) {
-    for _, family := range []string{"ipv4", "ipv6"} {
-      *sources = append(*sources, sourceResult{Name:"MaxMind GeoLite2", Family:family, Status:"skipped", Error:err.Error()})
-    }
-  }
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
     if !ok { return fail(fmt.Errorf("config input %d is invalid", i)) }
@@ -236,21 +183,8 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
     enabled, ok := entry["enabled"].(bool)
     if !ok { return fail(fmt.Errorf("config input %d: enabled must be a boolean", i)) }
     if !enabled {
-      args, _ := entry["args"].(map[string]any)
       switch entry["type"] {
-      case "maxmindCountryMMDB":
-        *sources = append(*sources, sourceResult{Name:"MaxMind Country metadata", Family:"all", Status:"disabled"})
-      case "text":
-        name, _ := args["mark"].(string)
-        family, _ := args["onlyIPType"].(string)
-        *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"disabled"})
-      case "maxmindGeoLite2CountryCSV":
-        *sources = append(*sources,
-          sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4", Status:"disabled"},
-          sourceResult{Name:"MaxMind GeoLite2", Family:"ipv6", Status:"disabled"},
-        )
-      case "private":
-        *sources = append(*sources, sourceResult{Name:"PRIVATE", Family:"all", Status:"disabled"})
+      case "maxmindCountryMMDB", "text", "maxmindGeoLite2CountryCSV", "private":
       default:
         return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
       }
@@ -297,7 +231,7 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
     }
   }
   if enabledInputs == 0 {
-    return databaseResult{Disabled:true, Stats:stats}
+    return databaseResult{Disabled:true}
   }
   if !hasCountryDB || cnDB == "" {
     return fail(errors.New("config.json: CN Country MMDB input is required"))
@@ -332,29 +266,12 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
 
   bld := new(netipx.IPSetBuilder)
   has4, has6 := false, false
-  prior4, prior6 := make([]netip.Prefix, 0), make([]netip.Prefix, 0)
-  uniq4, uniq6 := 0, 0
   if hasCSV {
-    count4, count6, unique4, unique6, csvErr := parseMaxMindCountryCSV(paths, bld)
+    count4, count6, csvErr := parseMaxMindCountryCSV(paths, bld)
     if csvErr != nil {
-      skipCSV(fmt.Errorf("MaxMind CN CSV: %w", csvErr))
       hasCSV = false
     } else {
-      stats.MaxMindIPv4, stats.MaxMindIPv6 = count4, count6
-      stats.InputIPv4 += count4
-      stats.InputIPv6 += count6
       has4, has6 = count4 > 0, count6 > 0
-      maxSet, setErr := bld.IPSet()
-      if setErr != nil { return fail(setErr) }
-      for _, pfx := range maxSet.Prefixes() {
-        if pfx.Addr().Is4() { prior4 = append(prior4, pfx) } else { prior6 = append(prior6, pfx) }
-      }
-      uniq4 += unique4
-      uniq6 += unique6
-      *sources = append(*sources,
-        sourceResult{Name:"MaxMind GeoLite2", Family:"ipv4", Status:"success", Count:count4, Unique:unique4},
-        sourceResult{Name:"MaxMind GeoLite2", Family:"ipv6", Status:"success", Count:count6, Unique:unique6},
-      )
     }
   }
 
@@ -381,48 +298,25 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
       if value, ok := args["mark"].(string); ok && value != "" { name = value }
       family, _ = args["onlyIPType"].(string)
       if fetched[offset].err != nil {
-        *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Error:fetched[offset].err.Error()})
         continue
       }
-      parsed, err := parseTextIPRanges(bld, fetched[offset].body, family)
+      count, err := parseTextIPRanges(bld, fetched[offset].body, family)
       fetched[offset].body = nil
-      if err == nil {
-        prev := prior4
-        if family == "ipv6" { prev = prior6 }
-        parsed.CrossDup, parsed.Overlap = comparePrefixes(parsed.Prefixes, prev)
-        if family == "ipv4" {
-          stats.CrossDuplicateIPv4 += parsed.CrossDup
-          stats.OverlapIPv4 += parsed.Overlap
-          uniq4 += parsed.Unique
-          prior4 = append(prior4, parsed.Prefixes...)
-        } else {
-          stats.CrossDuplicateIPv6 += parsed.CrossDup
-          stats.OverlapIPv6 += parsed.Overlap
-          uniq6 += parsed.Unique
-          prior6 = append(prior6, parsed.Prefixes...)
-        }
-      }
       if err != nil {
-        *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"skipped", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Error:err.Error()})
         continue
       }
-      *sources = append(*sources, sourceResult{Name:name, Family:family, Status:"success", Count:parsed.Valid, Unique:parsed.Unique, Invalid:parsed.Invalid, Duplicates:parsed.Duplicates, CrossDup:parsed.CrossDup, Overlap:parsed.Overlap})
-      if family == "ipv4" {
+      if family == "ipv4" && count > 0 {
         has4 = true
-        stats.InputIPv4 += parsed.Valid
-      } else if family == "ipv6" {
+      } else if family == "ipv6" && count > 0 {
         has6 = true
-        stats.InputIPv6 += parsed.Valid
       }
     }
   }
   if !has4 || !has6 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%t, IPv6=%t", has4, has6)) }
 
-  var errStats error
-  *stats, errStats = processCNPrefixes(bld, stats, hasPriv)
-  stats.AggregationIPv4 = max(0, uniq4-stats.MergedIPv4-stats.CrossDuplicateIPv4)
-  stats.AggregationIPv6 = max(0, uniq6-stats.MergedIPv6-stats.CrossDuplicateIPv6)
-  if errStats != nil { return fail(fmt.Errorf("CN range statistics: %w", errStats)) }
+  if err := processCNPrefixes(bld, hasPriv); err != nil {
+    return fail(fmt.Errorf("CN range processing: %w", err))
+  }
   out := filepath.Join(output.OutputDir, output.OutputName)
   if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
   if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
@@ -430,7 +324,7 @@ func cnBuild(config map[string]any, sources *[]sourceResult) databaseResult {
   if err != nil { return fail(err) }
   hash, err := sha256File(out)
   if err != nil { return fail(err) }
-  return databaseResult{Success:true, Path:out, SHA256:hash, Stats:stats, Size:info.Size()}
+  return databaseResult{Success:true, Path:out, SHA256:hash, Size:info.Size()}
 }
 
 type databaseOutput struct {
@@ -480,36 +374,36 @@ func validateOutputConfig(config map[string]any, database string) (databaseOutpu
 
 // --- MaxMind CSV 与 IP 网段解析 ---
 // parseMaxMindCountryCSV 根据位置 ID 查找国家代码，仅将中国的 IPv4 和 IPv6 网段加入集合。
-func parseMaxMindCountryCSV(paths [3]string, bld *netipx.IPSetBuilder) (int, int, int, int, error) {
+func parseMaxMindCountryCSV(paths [3]string, bld *netipx.IPSetBuilder) (int, int, error) {
   file, err := os.Open(paths[0])
-  if err != nil { return 0, 0, 0, 0, err }
+  if err != nil { return 0, 0, err }
   reader := csv.NewReader(file)
   reader.FieldsPerRecord = -1
-  if _, err := reader.Read(); err != nil { file.Close(); return 0, 0, 0, 0, err }
+  if _, err := reader.Read(); err != nil { file.Close(); return 0, 0, err }
   countries := map[string]string{}
   for {
     row, err := reader.Read()
     if err == io.EOF { break }
-    if err != nil { file.Close(); return 0, 0, 0, 0, err }
-    if len(row) < 5 { file.Close(); return 0, 0, 0, 0, errors.New("invalid locations CSV row") }
+    if err != nil { file.Close(); return 0, 0, err }
+    if len(row) < 5 { file.Close(); return 0, 0, errors.New("invalid locations CSV row") }
     id, code := strings.TrimSpace(row[0]), strings.ToUpper(strings.TrimSpace(row[4]))
     if id != "" && code != "" { countries[id] = code }
   }
-  if err := file.Close(); err != nil { return 0, 0, 0, 0, err }
-  if len(countries) == 0 { return 0, 0, 0, 0, errors.New("empty country locations") }
+  if err := file.Close(); err != nil { return 0, 0, err }
+  if len(countries) == 0 { return 0, 0, errors.New("empty country locations") }
   builder4, builder6 := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
   count4, err := parseMaxMindBlocksCSV(paths[1], "ipv4", countries, builder4)
-  if err != nil { return count4, 0, 0, 0, err }
+  if err != nil { return count4, 0, err }
   count6, err := parseMaxMindBlocksCSV(paths[2], "ipv6", countries, builder6)
-  if err != nil { return count4, count6, 0, 0, err }
-  if count4+count6 == 0 { return 0, 0, 0, 0, errors.New("no CN ranges in MaxMind CSV") }
+  if err != nil { return count4, count6, err }
+  if count4+count6 == 0 { return 0, 0, errors.New("no CN ranges in MaxMind CSV") }
   set4, err := builder4.IPSet()
-  if err != nil { return count4, count6, 0, 0, err }
+  if err != nil { return count4, count6, err }
   set6, err := builder6.IPSet()
-  if err != nil { return count4, count6, 0, 0, err }
+  if err != nil { return count4, count6, err }
   bld.AddSet(set4)
   bld.AddSet(set6)
-  return count4, count6, len(set4.Prefixes()), len(set6.Prefixes()), nil
+  return count4, count6, nil
 }
 
 func parseMaxMindBlocksCSV(path, family string, countries map[string]string, bld *netipx.IPSetBuilder) (int, error) {
@@ -537,14 +431,13 @@ func parseMaxMindBlocksCSV(path, family string, countries map[string]string, bld
   return count, nil
 }
 
-// parseTextIPRanges 解析单个文本源，并统计无效项、重复项及规范化后的网段。
-func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (rangeStats, error) {
+// parseTextIPRanges 解析文本网段，并拒绝无效项比例过高的数据源。
+func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (int, error) {
   if family != "ipv4" && family != "ipv6" {
-    return rangeStats{}, fmt.Errorf("unsupported IP family %q", family)
+    return 0, fmt.Errorf("unsupported IP family %q", family)
   }
   source := new(netipx.IPSetBuilder)
-  stats := rangeStats{}
-  seen := make(map[netip.Prefix]struct{})
+  valid, invalid := 0, 0
   data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
   lines := strings.Split(string(data), "\n")
   for _, line := range lines {
@@ -554,72 +447,28 @@ func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (ra
     }
     pfx, err := parsePrefix(line)
     if err != nil {
-      stats.Invalid++
+      invalid++
       continue
     }
     if family == "ipv4" && !pfx.Addr().Is4() || family == "ipv6" && !pfx.Addr().Is6() {
-      stats.Invalid++
+      invalid++
       continue
     }
-    if _, exists := seen[pfx]; exists { stats.Duplicates++ } else { seen[pfx] = struct{}{} }
     source.AddPrefix(pfx)
-    stats.Valid++
+    valid++
   }
-  if stats.Valid == 0 {
-    return stats, fmt.Errorf("no valid %s ranges", family)
+  if valid == 0 {
+    return 0, fmt.Errorf("no valid %s ranges", family)
+  }
+  if invalid > 3 && invalid*20 > valid {
+    return valid, fmt.Errorf("too many invalid lines: %d valid, %d invalid", valid, invalid)
   }
   set, err := source.IPSet()
   if err != nil {
-    return stats, err
-  }
-  stats.Prefixes = set.Prefixes()
-  stats.Unique = len(stats.Prefixes)
-  if stats.Invalid > 3 && stats.Invalid*20 > stats.Valid {
-    return stats, fmt.Errorf("too many invalid lines: %d valid, %d invalid", stats.Valid, stats.Invalid)
+    return valid, err
   }
   bld.AddSet(set)
-  return stats, nil
-}
-
-func comparePrefixes(current, previous []netip.Prefix) (int, int) {
-  exact, overlap := 0, 0
-  seen := make(map[netip.Prefix]struct{}, len(previous))
-  for _, pfx := range previous {
-    seen[pfx] = struct{}{}
-  }
-  sort.Slice(previous, func(i, j int) bool {
-    if cmp := previous[i].Addr().Compare(previous[j].Addr()); cmp != 0 {
-      return cmp < 0
-    }
-    return previous[i].Bits() < previous[j].Bits()
-  })
-
-  for _, pfx := range current {
-    if _, ok := seen[pfx]; ok {
-      exact++
-      continue
-    }
-    found := false
-    for bits := pfx.Bits() - 1; bits >= 0; bits-- {
-      if _, ok := seen[netip.PrefixFrom(pfx.Addr(), bits).Masked()]; ok {
-        found = true
-        break
-      }
-    }
-    if !found {
-      i := sort.Search(len(previous), func(i int) bool {
-        return previous[i].Addr().Compare(pfx.Addr()) >= 0
-      })
-      for ; i < len(previous) && pfx.Contains(previous[i].Addr()); i++ {
-        found = true
-        break
-      }
-    }
-    if found {
-      overlap++
-    }
-  }
-  return exact, overlap
+  return valid, nil
 }
 
 func archiveEntrySizeAllowed(total, size uint64) bool {
@@ -646,31 +495,19 @@ func parsePrefix(line string) (netip.Prefix, error) {
   return pfx.Masked(), nil
 }
 
-func processCNPrefixes(bld *netipx.IPSetBuilder, stats *cnBuildStats, includePrivate bool) (cnBuildStats, error) {
-  merged, err := bld.IPSet()
-  if err != nil { return *stats, err }
-  merged4, merged6 := countPrefixesByFamily(merged.Prefixes())
-  stats.MergedIPv4, stats.MergedIPv6 = merged4, merged6
-
+func processCNPrefixes(bld *netipx.IPSetBuilder, includePrivate bool) error {
+  if _, err := bld.IPSet(); err != nil {
+    return err
+  }
   if includePrivate {
     private, err := reservedIPSet()
-    if err != nil { return *stats, err }
-    privatePrefixes := private.Prefixes()
-    stats.PrivateIPv4, stats.PrivateIPv6 = countPrefixesByFamily(privatePrefixes)
-    for _, pfx := range merged.Prefixes() {
-      for _, reserved := range privatePrefixes {
-        if prefixesOverlap(pfx, reserved) {
-          if pfx.Addr().Is4() { stats.PrivateOverlapIPv4++ } else { stats.PrivateOverlapIPv6++ }
-          break
-        }
-      }
+    if err != nil {
+      return err
     }
     bld.RemoveSet(private)
   }
-  final, err := bld.IPSet()
-  if err != nil { return *stats, err }
-  stats.FinalIPv4, stats.FinalIPv6 = countPrefixesByFamily(final.Prefixes())
-  return *stats, nil
+  _, err := bld.IPSet()
+  return err
 }
 
 var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
@@ -684,14 +521,6 @@ var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
   }
   return bld.IPSet()
 })
-
-func countPrefixesByFamily(prefixes []netip.Prefix) (int, int) {
-  ipv4, ipv6 := 0, 0
-  for _, pfx := range prefixes {
-    if pfx.Addr().Is4() { ipv4++ } else { ipv6++ }
-  }
-  return ipv4, ipv6
-}
 
 func prefixesOverlap(first, second netip.Prefix) bool {
   return first.Contains(second.Addr()) || second.Contains(first.Addr())
@@ -1268,31 +1097,10 @@ func writeJobSummary(result buildResult) {
       status = "disabled"
     }
     fmt.Fprintf(file, "- %s: %s", item.name, status)
-    if item.data.Size > 0 {
-      fmt.Fprintf(file, " (%d bytes)", item.data.Size)
-    }
     if item.data.Error != "" {
       fmt.Fprintf(file, " — %s", item.data.Error)
     }
     fmt.Fprintln(file)
-  }
-
-  successful, skipped, disabled := 0, 0, 0
-  for _, source := range result.Sources {
-    switch source.Status {
-    case "success":
-      successful++
-    case "disabled":
-      disabled++
-    default:
-      skipped++
-    }
-  }
-  fmt.Fprintf(file, "\nCN sources: %d successful, %d skipped, %d disabled\n", successful, skipped, disabled)
-  for _, source := range result.Sources {
-    if source.Error != "" {
-      fmt.Fprintf(file, "- %s (%s): %s\n", source.Name, source.Family, source.Error)
-    }
   }
 }
 
