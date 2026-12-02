@@ -1349,7 +1349,26 @@ func createDatabaseCommit(repo, parent string, branchExists bool, databases map[
     return "", errors.New("no database files to commit")
   }
 
-  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", map[string]any{"tree": entries})
+  treePayload := map[string]any{"tree": entries}
+  if branchExists {
+    commitData, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/commits/"+parent, nil)
+    if err != nil {
+      return "", err
+    }
+    var parentCommit struct {
+      Tree struct {
+        SHA string `json:"sha"`
+      } `json:"tree"`
+    }
+    if err := json.Unmarshal(commitData, &parentCommit); err != nil {
+      return "", err
+    }
+    if parentCommit.Tree.SHA == "" {
+      return "", errors.New("GitHub parent commit has no tree SHA")
+    }
+    treePayload["base_tree"] = parentCommit.Tree.SHA
+  }
+  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", treePayload)
   if err != nil {
     return "", err
   }
