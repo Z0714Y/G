@@ -295,11 +295,13 @@ func cnBuild(config map[string]any) databaseResult {
       args, _ := entry["args"].(map[string]any)
       family, _ := args["onlyIPType"].(string)
       if fetched[offset].err != nil {
+        fmt.Fprintf(os.Stderr, "CN %s source skipped: %v\n", family, fetched[offset].err)
         continue
       }
       count, err := parseTextIPRanges(bld, fetched[offset].body, family)
       fetched[offset].body = nil
       if err != nil {
+        fmt.Fprintf(os.Stderr, "CN %s source skipped: %v\n", family, err)
         continue
       }
       if family == "ipv4" && count > 0 {
