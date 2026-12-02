@@ -571,7 +571,20 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   cnSet, err := cnBuilder.IPSet()
   if err != nil { return err }
   cnPrefixes := cnSet.Prefixes()
-  if len(cnPrefixes) == 0 { return errors.New("no CN prefixes remain after private exclusions") }
+  if len(cnPrefixes) == 0 {
+    return errors.New("no CN prefixes remain after private exclusions")
+  }
+  has4, has6 := false, false
+  for _, pfx := range cnPrefixes {
+    if pfx.Addr().Is4() {
+      has4 = true
+    } else if pfx.Addr().Is6() {
+      has6 = true
+    }
+  }
+  if !has4 || !has6 {
+    return fmt.Errorf("CN prefixes must include IPv4 and IPv6: IPv4=%t, IPv6=%t", has4, has6)
+  }
 
   writer, err := mmdbwriter.New(mmdbwriter.Options{
     DatabaseType:"GeoLite2-Country",
@@ -699,7 +712,7 @@ func validateCNDatabase(path string, includePrivate bool) error {
     return err
   }
   defer reader.Close()
-  hasCN, hasPriv := false, false
+  hasCN, hasPriv, has4, has6 := false, false, false, false
   for network := range reader.Networks() {
     var record geoip2.Country
     if err := network.Decode(&record); err != nil { return err }
@@ -707,14 +720,19 @@ func validateCNDatabase(path string, includePrivate bool) error {
     switch code {
     case "CN":
       hasCN = true
+      if network.Prefix().Addr().Is4() {
+        has4 = true
+      } else if network.Prefix().Addr().Is6() {
+        has6 = true
+      }
     case "PRIVATE":
       hasPriv = true
     default:
       return fmt.Errorf("unexpected country code %q in CN MMDB", code)
     }
   }
-  if !hasCN || includePrivate && !hasPriv || !includePrivate && hasPriv {
-    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, PRIVATE=%t, expected PRIVATE=%t", hasCN, hasPriv, includePrivate)
+  if !hasCN || !has4 || !has6 || includePrivate && !hasPriv || !includePrivate && hasPriv {
+    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, IPv4=%t, IPv6=%t, PRIVATE=%t, expected PRIVATE=%t", hasCN, has4, has6, hasPriv, includePrivate)
   }
   return nil
 }
