@@ -688,9 +688,12 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   record, err := findChinaRecord(source)
   if err != nil { return err }
 
-  privateSet, err := reservedIPSet()
-  if err != nil { return err }
-  if includePrivate { cnBuilder.RemoveSet(privateSet) }
+  var privateSet *netipx.IPSet
+  if includePrivate {
+    privateSet, err = reservedIPSet()
+    if err != nil { return err }
+    cnBuilder.RemoveSet(privateSet)
+  }
   cnSet, err := cnBuilder.IPSet()
   if err != nil { return err }
   cnPrefixes := cnSet.Prefixes()
@@ -1183,16 +1186,28 @@ func copyFile(source, target string) error {
   if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
     return err
   }
-  output, err := os.Create(target)
+  output, err := os.CreateTemp(filepath.Dir(target), ".geoip-copy-*")
   if err != nil {
     return err
   }
-  _, copyErr := io.Copy(output, input)
-  closeErr := output.Close()
-  if copyErr != nil {
-    return copyErr
+  temp := output.Name()
+  defer os.Remove(temp)
+  if _, err := io.Copy(output, input); err != nil {
+    output.Close()
+    return err
   }
-  return closeErr
+  if err := output.Sync(); err != nil {
+    output.Close()
+    return err
+  }
+  if err := output.Chmod(0644); err != nil {
+    output.Close()
+    return err
+  }
+  if err := output.Close(); err != nil {
+    return err
+  }
+  return os.Rename(temp, target)
 }
 
 func sha256File(path string) (string, error) {
