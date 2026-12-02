@@ -560,6 +560,9 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   if err != nil { return err }
   defer source.Close()
   epoch := int64(source.Metadata.BuildEpoch)
+  if os.Getenv("FORCE_PUBLISH") == "true" {
+    epoch = time.Now().Unix()
+  }
   record, err := findChinaRecord(source)
   if err != nil { return err }
 
@@ -816,7 +819,29 @@ func asnBuild(config map[string]any) databaseResult {
     return fail(fmt.Errorf("ASN.mmdb: %w", err))
   }
   target := filepath.Join(output.OutputDir, output.OutputName)
-  if err := copyFile(source, target); err != nil {
+  if os.Getenv("FORCE_PUBLISH") == "true" {
+    writer, err := mmdbwriter.Load(source, mmdbwriter.Options{BuildEpoch: time.Now().Unix()})
+    if err != nil {
+      return fail(fmt.Errorf("ASN MMDB load: %w", err))
+    }
+    temp := target + ".tmp"
+    file, err := os.Create(temp)
+    if err != nil {
+      return fail(err)
+    }
+    _, writeErr := writer.WriteTo(file)
+    closeErr := file.Close()
+    defer os.Remove(temp)
+    if writeErr != nil {
+      return fail(fmt.Errorf("ASN MMDB rewrite: %w", writeErr))
+    }
+    if closeErr != nil {
+      return fail(closeErr)
+    }
+    if err := os.Rename(temp, target); err != nil {
+      return fail(err)
+    }
+  } else if err := copyFile(source, target); err != nil {
     return fail(err)
   }
   hash, err := sha256File(target)
