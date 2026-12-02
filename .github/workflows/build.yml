@@ -23,41 +23,15 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.TOKEN }}
 
-      - name: Resolve latest stable Go
-        id: go
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import urllib.request
-
-          request = urllib.request.Request(
-            "https://go.dev/dl/?mode=json",
-            headers={"User-Agent": "GeoIP"}
-          )
-          with urllib.request.urlopen(request, timeout=30) as response:
-            releases = json.load(response)
-
-          version = next(item["version"] for item in releases if item.get("stable"))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"version={version.removeprefix('go')}\n")
-          PY
-
-      - name: Set up latest stable Go
+      - name: Set up Go
         uses: actions/setup-go@v6.3.0
         with:
-          go-version: ${{ steps.go.outputs.version }}
-          check-latest: true
+          go-version-file: go.mod
           cache: true
 
-      - name: Update Go modules
-        if: github.event_name != 'pull_request'
-        run: go get -u ./...
-
-      - name: Tidy, test, and vet
+      - name: Check modules, test, and vet
         run: |
-          go mod tidy
+          go mod tidy -diff
           go test ./...
           go test -race ./...
           go vet ./...
@@ -67,7 +41,6 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          GO_VERSION: ${{ steps.go.outputs.version }}
           GH_TOKEN: ${{ secrets.TOKEN }}
           TOKEN: ${{ secrets.TOKEN }}
           FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
