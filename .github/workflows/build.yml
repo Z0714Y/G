@@ -4,7 +4,6 @@ on:
   schedule:
     - cron: "0 21 * * *"
   workflow_dispatch:
-  pull_request:
 
 permissions:
   contents: write
@@ -20,7 +19,6 @@ jobs:
       - name: Checkout GeoIP
         uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
           token: ${{ secrets.TOKEN }}
 
       - name: Set up Go
@@ -30,7 +28,6 @@ jobs:
           cache: true
 
       - name: Build, validate, and publish databases
-        if: github.event_name != 'pull_request'
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ secrets.TOKEN }}
