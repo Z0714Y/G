@@ -36,7 +36,6 @@ type databaseResult struct {
   Path     string        `json:"path,omitempty"`
   SHA256  string        `json:"sha256,omitempty"`
   Error   string        `json:"error,omitempty"`
-  Size    int64         `json:"size_bytes,omitempty"`
 }
 
 type buildResult struct {
@@ -319,11 +318,8 @@ func cnBuild(config map[string]any) databaseResult {
   out := filepath.Join(output.OutputDir, output.OutputName)
   if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
   if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
-  info, err := os.Stat(out)
-  if err != nil { return fail(err) }
   hash, err := sha256File(out)
   if err != nil { return fail(err) }
-  return databaseResult{Success:true, Path:out, SHA256:hash, Size:info.Size()}
 }
 
 type databaseOutput struct {
@@ -767,11 +763,8 @@ func asnBuild(config map[string]any) databaseResult {
   if err := copyFile(source, target); err != nil {
     return fail(err)
   }
-  info, err := os.Stat(target)
-  if err != nil { return fail(err) }
   hash, err := sha256File(target)
   if err != nil { return fail(err) }
-  return databaseResult{Success: true, Path: target, SHA256: hash, Size: info.Size()}
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
