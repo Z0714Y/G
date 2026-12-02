@@ -92,6 +92,27 @@ type buildResult struct {
   Sources []sourceResult `json:"sources"`
 }
 
+func buildStatus(result buildResult) string {
+  success, failed := 0, 0
+  for _, item := range []databaseResult{result.CN, result.ASN} {
+    if item.Success {
+      success++
+    } else if !item.Disabled {
+      failed++
+    }
+  }
+  switch {
+  case success > 0 && failed > 0:
+    return "partial"
+  case success > 0:
+    return "success"
+  case failed > 0:
+    return "failed"
+  default:
+    return "disabled"
+  }
+}
+
 // --- 全局限制与公共客户端 ---
 const (
   maxSourceBytes = 64 * 1024 * 1024
@@ -1235,16 +1256,12 @@ func writeJobSummary(result buildResult) {
   }
   defer file.Close()
 
-  status := "Success"
-  cnFailed := !result.CN.Success && !result.CN.Disabled
-  asnFailed := !result.ASN.Success && !result.ASN.Disabled
-  if cnFailed && asnFailed {
-    status = "Failed"
-  } else if cnFailed || asnFailed {
-    status = "Partial Success"
-  } else if !result.CN.Success && !result.ASN.Success {
-    status = "Disabled"
-  }
+  status := map[string]string{
+    "success": "Success",
+    "partial": "Partial Success",
+    "failed": "Failed",
+    "disabled": "Disabled",
+  }[buildStatus(result)]
   fmt.Fprintf(file, "## GeoIP build\n\nStatus: %s\nTrigger: `%s`\n\n", status, result.Trigger)
   writeDatabaseSummary(file, "cn.mmdb", result.CN)
   writeDatabaseSummary(file, "asn.mmdb", result.ASN)
@@ -1285,16 +1302,12 @@ func writeJobSummary(result buildResult) {
 
 func mkReport(result buildResult, repo, releaseTag string, updatedFiles []string, now time.Time) string {
   var report strings.Builder
-  status := "成功"
-  cnFailed := !result.CN.Success && !result.CN.Disabled
-  asnFailed := !result.ASN.Success && !result.ASN.Disabled
-  if cnFailed && asnFailed {
-    status = "失败"
-  } else if cnFailed || asnFailed {
-    status = "部分成功"
-  } else if !result.CN.Success && !result.ASN.Success {
-    status = "已禁用"
-  }
+  status := map[string]string{
+    "success": "成功",
+    "partial": "部分成功",
+    "failed": "失败",
+    "disabled": "已禁用",
+  }[buildStatus(result)]
 
   trigger := result.Trigger
   switch trigger {
