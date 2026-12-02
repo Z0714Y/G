@@ -1220,7 +1220,7 @@ func publish(result buildResult) error {
     "cn.mmdb": result.CN,
     "asn.mmdb": result.ASN,
   }
-  force := os.Getenv("FORCE_PUBLISH") == "true"
+  force := os.Getenv("GITHUB_EVENT_NAME") == "workflow_dispatch" || os.Getenv("FORCE_PUBLISH") == "true"
   shouldPublish := make(map[string]bool, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
@@ -1240,7 +1240,8 @@ func publish(result buildResult) error {
     curr[name] = data
   }
 
-  shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
+  // 手动执行始终创建新 commit；自动触发仅在数据库内容变化时提交。
+  shouldCommit := force || shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
     commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr)
     if err != nil {
