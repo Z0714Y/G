@@ -1438,6 +1438,7 @@ type githubRelease struct {
   ID      int64          `json:"id"`
   TagName string         `json:"tag_name"`
   Draft   bool           `json:"draft"`
+  Body    string         `json:"body"`
   Assets  []releaseAsset `json:"assets"`
 }
 
@@ -1504,13 +1505,14 @@ func publish(result buildResult) error {
 
   recovered := 0
   for _, rel := range releaseList {
-    if !rel.Draft || !releaseAssetsMatch(rel, published) {
+    if !rel.Draft || hasPublishedDuplicate(rel, releaseList) || !releaseAssetsMatch(rel, published) {
       continue
     }
     if err := publishRelease(repo, rel.ID); err != nil {
       return err
     }
-    recovered++
+    recovered = 1
+    break
   }
 
   var releaseTag string
@@ -1851,37 +1853,97 @@ func findRelease(releases []githubRelease, tag string, draft bool) (githubReleas
 
 func findMatchingDraftRelease(releases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
   for _, rel := range releases {
-    if !rel.Draft || len(rel.Assets) != len(files) {
+    if !rel.Draft || !validReleaseTag(rel.TagName) || len(rel.Assets) != len(files) {
       continue
     }
     expected := make(map[string]string, len(files))
     for _, name := range files {
-      expected[name] = "sha256:" + built[name].SHA256
+      expected[name] = built[name].SHA256
     }
-    for _, asset := range rel.Assets {
-      if expected[asset.Name] == "" || expected[asset.Name] != asset.Digest {
-        break
-      }
-      delete(expected, asset.Name)
+    if !releaseAssetsMatchHashes(rel, expected) {
+      continue
     }
-    if len(expected) == 0 {
-      return rel, true
-    }
+    return rel, true
   }
   return githubRelease{}, false
 }
 
 func releaseAssetsMatch(rel githubRelease, databases map[string][]byte) bool {
-  if len(rel.Assets) == 0 || len(rel.Assets) > 2 {
+  if !validReleaseTag(rel.TagName) || len(rel.Assets) == 0 || len(rel.Assets) > 2 {
     return false
   }
-  for _, asset := range rel.Assets {
-    data, ok := databases[asset.Name]
-    if !ok || asset.Digest != "sha256:"+sha256Bytes(data) {
+  expected := releaseNoteDigests(rel.Body)
+  if len(expected) != len(rel.Assets) {
+    return false
+  }
+  for name, digest := range expected {
+    data, ok := databases[name]
+    if !ok || digest != sha256Bytes(data) {
       return false
     }
   }
-  return true
+  return releaseAssetsMatchHashes(rel, expected)
+}
+
+func releaseAssetsMatchHashes(rel githubRelease, expected map[string]string) bool {
+  if len(expected) == 0 || len(rel.Assets) != len(expected) {
+    return false
+  }
+  for _, asset := range rel.Assets {
+    digest, ok := expected[asset.Name]
+    if !ok || asset.Digest != "sha256:"+digest {
+      return false
+    }
+    delete(expected, asset.Name)
+  }
+  return len(expected) == 0
+}
+
+func releaseNoteDigests(body string) map[string]string {
+  digests := make(map[string]string, 2)
+  for _, line := range strings.Split(body, "\n") {
+    for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+      value, ok := strings.CutPrefix(strings.TrimSpace(line), name+" SHA-256: ")
+      if !ok {
+        continue
+      }
+      digest := strings.TrimSpace(value)
+      decoded, err := hex.DecodeString(digest)
+      if err == nil && len(decoded) == sha256.Size {
+        digests[name] = digest
+      }
+    }
+  }
+  return digests
+}
+
+func validReleaseTag(tag string) bool {
+  _, _, _, ok := parseReleaseTag(tag)
+  return ok
+}
+
+func hasPublishedDuplicate(rel githubRelease, releases []githubRelease) bool {
+  for _, other := range releases {
+    if other.Draft || len(other.Assets) != len(rel.Assets) || len(other.Assets) == 0 {
+      continue
+    }
+    expected := make(map[string]string, len(other.Assets))
+    for _, asset := range other.Assets {
+      expected[asset.Name] = asset.Digest
+    }
+    matched := true
+    for _, asset := range rel.Assets {
+      if expected[asset.Name] != asset.Digest {
+        matched = false
+        break
+      }
+      delete(expected, asset.Name)
+    }
+    if matched && len(expected) == 0 {
+      return true
+    }
+  }
+  return false
 }
 
 // --- Release 草稿发布与 GitHub API 请求 ---
