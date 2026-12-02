@@ -1853,14 +1853,14 @@ func findRelease(releases []githubRelease, tag string, draft bool) (githubReleas
 
 func findMatchingDraftRelease(releases []githubRelease, files []string, built map[string]databaseResult) (githubRelease, bool) {
   for _, rel := range releases {
-    if !rel.Draft || !validReleaseTag(rel.TagName) || len(rel.Assets) != len(files) {
+    if !rel.Draft || hasPublishedDuplicate(rel, releases) || !validReleaseTag(rel.TagName) || len(rel.Assets) != len(files) {
       continue
     }
     expected := make(map[string]string, len(files))
     for _, name := range files {
       expected[name] = built[name].SHA256
     }
-    if !releaseAssetsMatchHashes(rel, expected) {
+    if !releaseNotesMatchHashes(rel, expected) || !releaseAssetsMatchHashes(rel, expected) {
       continue
     }
     return rel, true
@@ -1883,6 +1883,19 @@ func releaseAssetsMatch(rel githubRelease, databases map[string][]byte) bool {
     }
   }
   return releaseAssetsMatchHashes(rel, expected)
+}
+
+func releaseNotesMatchHashes(rel githubRelease, expected map[string]string) bool {
+  notes := releaseNoteDigests(rel.Body)
+  if len(notes) != len(expected) {
+    return false
+  }
+  for name, digest := range expected {
+    if notes[name] != digest {
+      return false
+    }
+  }
+  return true
 }
 
 func releaseAssetsMatchHashes(rel githubRelease, expected map[string]string) bool {
