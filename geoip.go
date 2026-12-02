@@ -1218,11 +1218,6 @@ func publish(result buildResult) error {
     curr[name] = data
   }
 
-  if shouldPublish["asn.mmdb"] {
-    timestamp := time.Now().In(time.FixedZone("UTC+8", 8*60*60)).Format("2006-01-02 15:04:05") + "\n"
-    curr["asn.updated"] = []byte(timestamp)
-  }
-
   // 手动执行始终创建新 commit；自动触发仅在数据库内容变化时提交。
   shouldCommit := force || shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
@@ -1391,7 +1386,7 @@ func createDatabaseCommit(repo, parent string, branchExists bool, databases map[
     Type string `json:"type"`
     SHA  string `json:"sha"`
   }
-  entries := make([]treeEntry, 0, 3)
+  entries := make([]treeEntry, 0, 2)
   addBlob := func(name string, data []byte) error {
     payload := map[string]string{
       "content": base64.StdEncoding.EncodeToString(data),
@@ -1414,7 +1409,7 @@ func createDatabaseCommit(repo, parent string, branchExists bool, databases map[
     return nil
   }
 
-  for _, name := range []string{"cn.mmdb", "asn.mmdb", "asn.updated"} {
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     if data, ok := databases[name]; ok {
       if err := addBlob(name, data); err != nil {
         return "", err
