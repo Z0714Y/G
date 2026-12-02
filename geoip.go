@@ -17,7 +17,6 @@ import (
   "os"
   "os/exec"
   "path/filepath"
-  "regexp"
   "sort"
   "strconv"
   "strings"
