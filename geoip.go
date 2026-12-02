@@ -29,7 +29,7 @@ import (
   "go4.org/netipx"
 )
 
-// --- 构建结果与报告数据结构 ---
+// --- 构建结果数据结构 ---
 type databaseResult struct {
   Success  bool          `json:"success"`
   Disabled bool          `json:"disabled,omitempty"`
@@ -154,7 +154,7 @@ func readGeoIPConfig() (map[string]any, error) {
 }
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
-// cnBuild 汇总已启用的中国 IP 数据源，统计网段并构建、校验最终数据库。
+// cnBuild 汇总已启用的中国 IP 数据源，并构建、校验最终数据库。
 func cnBuild(config map[string]any) databaseResult {
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error()} }
   inputs, ok := config["input"].([]any)
@@ -268,7 +268,7 @@ func cnBuild(config map[string]any) databaseResult {
   if hasCSV {
     count4, count6, csvErr := parseMaxMindCountryCSV(paths, bld)
     if csvErr != nil {
-      hasCSV = false
+      fmt.Fprintf(os.Stderr, "CN CSV source skipped: %v\n", csvErr)
     } else {
       has4, has6 = count4 > 0, count6 > 0
     }
@@ -495,9 +495,6 @@ func parsePrefix(line string) (netip.Prefix, error) {
 }
 
 func processCNPrefixes(bld *netipx.IPSetBuilder, includePrivate bool) error {
-  if _, err := bld.IPSet(); err != nil {
-    return err
-  }
   if includePrivate {
     private, err := reservedIPSet()
     if err != nil {
