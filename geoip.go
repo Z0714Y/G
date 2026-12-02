@@ -706,6 +706,7 @@ func prefixesOverlap(first, second netip.Prefix) bool {
 }
 
 // --- CN MMDB 写入与校验 ---
+// buildCNDatabase 将已完成 PRIVATE 排除处理的 CN 网段写入 MMDB，并追加 PRIVATE 分类。
 func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
@@ -718,7 +719,6 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   if includePrivate {
     privateSet, err = reservedIPSet()
     if err != nil { return err }
-    cnBuilder.RemoveSet(privateSet)
   }
   cnSet, err := cnBuilder.IPSet()
   if err != nil { return err }
