@@ -143,7 +143,7 @@ func TestValidatePrivateSourceURL(t *testing.T) {
   }
 }
 
-func TestReservedIPSetExcludesGlobalAndAliasedExceptions(t *testing.T) {
+func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
   set, err := reservedIPSet()
   if err != nil {
     t.Fatal(err)
