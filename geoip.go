@@ -1235,6 +1235,15 @@ func publish(result buildResult) error {
     }
   }
 
+  // 将当前有效数据库准备为发行版附件，构建失败的数据库沿用 mmdb 分支版本。
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    if data, ok := curr[name]; ok {
+      if err := os.WriteFile(filepath.Join("output", name), data, 0644); err != nil {
+        return fmt.Errorf("prepare release asset %s: %w", name, err)
+      }
+    }
+  }
+
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
