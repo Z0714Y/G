@@ -216,6 +216,7 @@ func cnBuild(config map[string]any) databaseResult {
     "geolite2/GeoLite2-Country-Blocks-IPv6.csv",
   }
   texts := make([]map[string]any, 0, len(inputs))
+  seenTextSources := make(map[string]struct{}, len(inputs))
   hasCSV, hasPriv, hasCountryDB := false, false, false
   hasEnabledInput := false
   cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
@@ -268,6 +269,17 @@ func cnBuild(config map[string]any) databaseResult {
       }
     case "text":
       if entry["action"] != "add" { return fail(errors.New("text input action must be add")) }
+      uri, _ := args["uri"].(string)
+      family, _ := args["onlyIPType"].(string)
+      uri = strings.TrimSpace(uri)
+      if uri == "" || family != "ipv4" && family != "ipv6" {
+        return fail(fmt.Errorf("config input %d: text uri or onlyIPType is invalid", i))
+      }
+      key := family + "\x00" + uri
+      if _, exists := seenTextSources[key]; exists {
+        continue
+      }
+      seenTextSources[key] = struct{}{}
       texts = append(texts, entry)
     case "private":
       if entry["action"] != "add" { return fail(errors.New("private input action must be add")) }
