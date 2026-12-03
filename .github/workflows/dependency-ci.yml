@@ -1,0 +1,45 @@
+name: dependency-ci.yml
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/build.yml"
+      - ".github/workflows/dependency-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download and verify dependencies
+        run: |
+          go mod download
+          go mod verify
+
+      - name: Test Go packages
+        run: go test ./...
+
+      - name: Run Go vet
+        run: go vet ./...
