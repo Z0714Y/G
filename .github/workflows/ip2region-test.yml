@@ -26,9 +26,9 @@ jobs:
           commit="ac864b6e19012e68cbd45c7f6bdfb4a69898d78c"
           mmdb="8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e"
           mkdir -p testdata
-          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv4_source.txt" -o testdata/ipv4_source.txt
-          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv6_source.txt" -o testdata/ipv6_source.txt
-          curl -fL --retry 3 "https://raw.githubusercontent.com/Z0714Y/GeoIP/\${mmdb}/cn.mmdb" -o testdata/cn.mmdb
+          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/${commit}/data/ipv4_source.txt" -o testdata/ipv4_source.txt
+          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/${commit}/data/ipv6_source.txt" -o testdata/ipv6_source.txt
+          curl -fL --retry 3 "https://raw.githubusercontent.com/Z0714Y/GeoIP/${mmdb}/cn.mmdb" -o testdata/cn.mmdb
           ipapi="d722911f6d8b5c2bb63f31975f919af47ecde1b2"
           curl -fL --retry 3 "https://raw.githubusercontent.com/ipapi-is/ipapi/${ipapi}/databases/geolocationDatabaseIPv4.csv.zip" -o testdata/ipapi-v4.zip
           curl -fL --retry 3 "https://raw.githubusercontent.com/ipapi-is/ipapi/${ipapi}/databases/geolocationDatabaseIPv6.csv.zip" -o testdata/ipapi-v6.zip
