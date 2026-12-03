@@ -1712,25 +1712,15 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
   if forceUpdate && !created {
     return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
   }
-  uploadErrors := make([]string, 0, len(databases))
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    data, ok := databases[name]
-    if !ok {
-      continue
-    }
-    if err := uploadReleaseAsset(release, repo, name, data); err != nil {
-      uploadErrors = append(uploadErrors, fmt.Sprintf("%s: %v", name, err))
-      continue
-    }
-  }
-  if len(uploadErrors) > 0 {
-    uploadErr := strings.Join(uploadErrors, "; ")
-    if created {
-      if err := deleteGitHubRelease(repo, release, tag); err != nil {
-        return "failed: cleanup incomplete", fmt.Errorf("Release %s upload errors: %s; cleanup: %w", tag, uploadErr, err)
+    if err := uploadReleaseAsset(release, repo, name, databases[name]); err != nil {
+      if created {
+        if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
+          return "failed: cleanup incomplete", fmt.Errorf("upload %s: %v; cleanup: %w", name, err, cleanupErr)
+        }
       }
+      return "failed", fmt.Errorf("upload %s to Release %s: %w", name, tag, err)
     }
-    return "failed", fmt.Errorf("Release %s upload errors: %s", tag, uploadErr)
   }
   return "published: " + tag, nil
 }
