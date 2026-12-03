@@ -697,7 +697,9 @@ func countryRecord(country geoip2.CountryRecord) mmdbtype.Map {
     "names":maxMindNames(country.Names),
     "iso_code":mmdbtype.String(country.ISOCode),
     "geoname_id":mmdbtype.Uint32(uint32(country.GeoNameID)),
-    "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),  }}
+    "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),
+  }
+}
 
 func representedCountryRecord(country geoip2.RepresentedCountry) mmdbtype.Map {
   record := countryRecord(geoip2.CountryRecord{
@@ -1216,6 +1218,7 @@ func publish(result buildResult, forceUpdate bool) error {
     return err
   }
 
+  curr := make(map[string][]byte, 2)
   oldHashes := make(map[string]string, 2)
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
@@ -1224,6 +1227,7 @@ func publish(result buildResult, forceUpdate bool) error {
         return err
       }
       if found {
+        curr[name] = data
         oldHashes[name] = sha256Bytes(data)
       }
     }
@@ -1250,6 +1254,7 @@ func publish(result buildResult, forceUpdate bool) error {
     }
     changed[name] = item.SHA256 != oldHashes[name]
     shouldPublish[name] = forceUpdate || changed[name]
+    curr[name] = data
     successful[name] = data
   }
 
@@ -1393,11 +1398,13 @@ func nextReleaseTag(releases []githubRelease, now time.Time) string {
       continue
     }
     if tagTotal > total {
-      total = tagTotal    }
+      total = tagTotal
+    }
     if tagDate == date && tagDaily > daily {
       daily = tagDaily
     }
-  }  return fmt.Sprintf("%s.%d.%d", date, total+1, daily+1)
+  }
+  return fmt.Sprintf("%s.%d.%d", date, total+1, daily+1)
 }
 
 // releaseAssetsMatch 检查本次成功构建的数据库是否已存在于发行版。
@@ -1978,3 +1985,7 @@ func pushDatabaseBranch(repo string, exists bool, newSHA string) error {
 }
 
 // --- GitHub 命令封装与数据哈希 ---
+func sha256Bytes(data []byte) string {
+  sum := sha256.Sum256(data)
+  return hex.EncodeToString(sum[:])
+}
