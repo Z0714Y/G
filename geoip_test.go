@@ -76,6 +76,7 @@ func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
   builder := new(netipx.IPSetBuilder)
   builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
   builder.AddPrefix(netip.MustParsePrefix("2001::/32"))
+  builder.AddPrefix(netip.MustParsePrefix("2002::/16"))
   builder.AddPrefix(netip.MustParsePrefix("1.1.1.0/24"))
 
   if err := processCNPrefixes(builder); err != nil {
@@ -90,6 +91,9 @@ func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
   }
   if set.Contains(netip.MustParseAddr("2001::1")) {
     t.Error("Teredo alias range remained in CN set")
+  }
+  if set.Contains(netip.MustParseAddr("2002::1")) {
+    t.Error("6to4 alias range remained in CN set")
   }
   if !set.Contains(netip.MustParseAddr("1.1.1.1")) {
     t.Error("public address was removed")
@@ -165,6 +169,7 @@ func TestReservedIPSetExcludesGlobalAndAliasedExceptions(t *testing.T) {
     "10.0.0.1",
     "192.0.0.8",
     "2001::1",
+    "2002::1",
     "2001:2::1",
     "2001:db8::1",
     "64:ff9b:1::1",
@@ -181,8 +186,10 @@ func TestWriterPrivateIPSetExcludesAliasedNetworks(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  if set.Contains(netip.MustParseAddr("2001::1")) {
-    t.Fatal("Teredo alias range must not be inserted as PRIVATE")
+  for _, address := range []string{"2001::1", "2002::1"} {
+    if set.Contains(netip.MustParseAddr(address)) {
+      t.Errorf("IPv4 alias range %s must not be inserted as PRIVATE", address)
+    }
   }
   if !set.Contains(netip.MustParseAddr("2001:2::1")) {
     t.Fatal("non-aliased special-purpose range was unexpectedly removed")
