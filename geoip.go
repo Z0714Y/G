@@ -630,6 +630,13 @@ var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
     }
     exceptions.AddPrefix(pfx)
   }
+  for _, value := range writerAliasedCIDRs {
+    pfx, err := netip.ParsePrefix(value)
+    if err != nil {
+      return nil, err
+    }
+    exceptions.AddPrefix(pfx)
+  }
   exceptionSet, err := exceptions.IPSet()
   if err != nil {
     return nil, err
@@ -776,7 +783,10 @@ var privateCIDRs = []string{
   "3fff::/20","5f00::/16","fc00::/7","fe80::/10","ff00::/8",
 }
 
-// IANA 登记为全球可达或存在更具体全球可达分配的例外网段。
+// IANA 全球可达例外网段。
+// mmdbwriter 默认将 Teredo 作为 IPv4 别名，不能单独插入该网段。
+var writerAliasedCIDRs = []string{"2001::/32"}
+
 var globallyReachableCIDRs = []string{
   "192.0.0.9/32","192.0.0.10/32",
   "2001:1::1/128","2001:1::2/128","2001:1::3/128",
