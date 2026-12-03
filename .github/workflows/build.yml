@@ -31,6 +31,7 @@ jobs:
       - name: Build, validate, and publish databases
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
           GH_TOKEN: ${{ secrets.TOKEN }}
           TOKEN: ${{ secrets.TOKEN }}
         run: go run .
