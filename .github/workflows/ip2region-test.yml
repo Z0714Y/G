@@ -53,6 +53,7 @@ jobs:
             "math/big"
             "net/netip"
             "os"
+            "sort"
             "strings"
 
             "github.com/oschwald/maxminddb-golang/v2"
@@ -120,23 +121,24 @@ jobs:
             return set, count, err
           }
 
-          func loadIPAPI(paths ...string) (*netipx.IPSet, *netipx.IPSet, int, error) {
+          func loadIPAPI(paths ...string) (*netipx.IPSet, *netipx.IPSet, map[string]*netipx.IPSet, int, error) {
             all, cn := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
+            countries := make(map[string]*netipx.IPSetBuilder)
             count := 0
             for _, path := range paths {
               file, err := os.Open(path)
               if err != nil {
-                return nil, nil, count, err
+                return nil, nil, nil, count, err
               }
               info, err := file.Stat()
               if err != nil {
                 file.Close()
-                return nil, nil, count, err
+                return nil, nil, nil, count, err
               }
               archive, err := zip.NewReader(file, info.Size())
               if err != nil {
                 file.Close()
-                return nil, nil, count, err
+                return nil, nil, nil, count, err
               }
               found := false
               for _, entry := range archive.File {
@@ -147,7 +149,7 @@ jobs:
                 input, err := entry.Open()
                 if err != nil {
                   file.Close()
-                  return nil, nil, count, err
+                  return nil, nil, nil, count, err
                 }
                 reader := csv.NewReader(input)
                 first := true
@@ -159,7 +161,7 @@ jobs:
                   if err != nil {
                     input.Close()
                     file.Close()
-                    return nil, nil, count, err
+                    return nil, nil, nil, count, err
                   }
                   if first && len(row) > 0 && row[0] == "ip_version" {
                     first = false
@@ -169,38 +171,53 @@ jobs:
                   if len(row) < 5 {
                     input.Close()
                     file.Close()
-                    return nil, nil, count, fmt.Errorf("%s: invalid CSV row", path)
+                    return nil, nil, nil, count, fmt.Errorf("%s: invalid CSV row", path)
                   }
                   start, err1 := netip.ParseAddr(strings.TrimSpace(row[1]))
                   end, err2 := netip.ParseAddr(strings.TrimSpace(row[2]))
                   if err1 != nil || err2 != nil || start.Is4() != end.Is4() || start.Compare(end) > 0 {
                     input.Close()
                     file.Close()
-                    return nil, nil, count, fmt.Errorf("%s: invalid IP range", path)
+                    return nil, nil, nil, count, fmt.Errorf("%s: invalid IP range", path)
                   }
                   ipRange := netipx.IPRangeFrom(start, end)
                   all.AddRange(ipRange)
-                  if strings.EqualFold(strings.TrimSpace(row[4]), "CN") {
+                  code := strings.ToUpper(strings.TrimSpace(row[4]))
+                  if countries[code] == nil {
+                    countries[code] = new(netipx.IPSetBuilder)
+                  }
+                  countries[code].AddRange(ipRange)
+                  if code == "CN" {
                     cn.AddRange(ipRange)
                   }
                   count++
                 }
                 if err := input.Close(); err != nil {
                   file.Close()
-                  return nil, nil, count, err
+                  return nil, nil, nil, count, err
                 }
               }
               file.Close()
               if !found {
-                return nil, nil, count, fmt.Errorf("%s: no CSV file found", path)
+                return nil, nil, nil, count, fmt.Errorf("%s: no CSV file found", path)
               }
             }
             allSet, err := all.IPSet()
             if err != nil {
-              return nil, nil, count, err
+              return nil, nil, nil, count, err
             }
             cnSet, err := cn.IPSet()
-            return allSet, cnSet, count, err
+            if err != nil {
+              return nil, nil, nil, count, err
+            }
+            countrySets := make(map[string]*netipx.IPSet, len(countries))
+            for code, builder := range countries {
+              countrySets[code], err = builder.IPSet()
+              if err != nil {
+                return nil, nil, nil, count, err
+              }
+            }
+            return allSet, cnSet, countrySets, count, nil
           }
 
           func difference(a, b *netipx.IPSet) *netipx.IPSet {
@@ -229,6 +246,39 @@ jobs:
             fmt.Printf("%s: CIDR=%d, IPv4 CIDR=%d（IP=%s）, IPv6 CIDR=%d（IP=%s）\n", label, len(prefixes), v4, v4Total.String(), v6, v6Total.String())
           }
 
+          func ipCount(set *netipx.IPSet) *big.Int {
+            total := new(big.Int)
+            for _, prefix := range set.Prefixes() {
+              total.Add(total, new(big.Int).Lsh(big.NewInt(1), uint(prefix.Addr().BitLen()-prefix.Bits())))
+            }
+            return total
+          }
+
+          func topCountries(added *netipx.IPSet, countries map[string]*netipx.IPSet) {
+            type item struct {
+              code string
+              count *big.Int
+            }
+            items := make([]item, 0, len(countries))
+            for code, set := range countries {
+              overlap := difference(added, difference(added, set))
+              count := ipCount(overlap)
+              if count.Sign() > 0 {
+                items = append(items, item{code, count})
+              }
+            }
+            sort.Slice(items, func(i, j int) bool {
+              return items[i].count.Cmp(items[j].count) > 0
+            })
+            fmt.Println("新增 IP 按 ipapi.is 国家代码分布（前 20）：")
+            for i, item := range items {
+              if i == 20 {
+                break
+              }
+              fmt.Printf("%s: %s\n", item.code, item.count.String())
+            }
+          }
+
           func samples(label string, set *netipx.IPSet, limit int) {
             fmt.Println(label)
             prefixes := set.Prefixes()
@@ -254,7 +304,7 @@ jobs:
             check(err)
             current, currentCount, err := loadCurrent("testdata/cn.mmdb")
             check(err)
-            ipapiAll, ipapiCN, ipapiCount, err := loadIPAPI("testdata/ipapi-v4.zip", "testdata/ipapi-v6.zip")
+            ipapiAll, ipapiCN, ipapiCountries, ipapiCount, err := loadIPAPI("testdata/ipapi-v4.zip", "testdata/ipapi-v6.zip")
             check(err)
 
             sourceBuilder := new(netipx.IPSetBuilder)
@@ -279,6 +329,7 @@ jobs:
             stats("新增中 ipapi.is 标记为 CN（WHOIS）", addedConfirmedCN)
             stats("新增中 ipapi.is 标记为非 CN（WHOIS）", addedOther)
             stats("新增中 ipapi.is 未覆盖", addedUncovered)
+            topCountries(added, ipapiCountries)
             samples("ipapi.is 明确标为非 CN 的新增样本（IPv4 后 IPv6，各 12 条）", addedOther, 12)
             samples("ipapi.is 明确标为 CN 的新增样本（IPv4 后 IPv6，各 12 条）", addedConfirmedCN, 12)
           }
@@ -300,7 +351,7 @@ jobs:
             echo
             echo "ipapi.is：固定 Git Commit d722911f，免费数据 CC BY-SA 4.0，基于 WHOIS。"
             echo
-            echo "注意：WHOIS 国家不等同于实际地理位置；非 CN 结果只作线索，不能单独判定 ip2region 错误。"
+            echo "注意：ipapi.is 免费库基于 WHOIS 且覆盖不完整；国家代码仅作交叉验证，不直接作为归属真值。"
             echo
             cat comparison.txt
             echo
