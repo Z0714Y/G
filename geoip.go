@@ -1202,6 +1202,7 @@ func publish(result buildResult, forceUpdate bool) error {
     "asn.mmdb": result.ASN,
   }
   shouldPublish := make(map[string]bool, 2)
+  changed := make(map[string]bool, 2)
   successful := make(map[string][]byte, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
@@ -1215,12 +1216,13 @@ func publish(result buildResult, forceUpdate bool) error {
     if sha256Bytes(data) != item.SHA256 {
       return fmt.Errorf("%s changed after validation", name)
     }
-    shouldPublish[name] = forceUpdate || item.SHA256 != oldHashes[name]
+    changed[name] = item.SHA256 != oldHashes[name]
+    shouldPublish[name] = forceUpdate || changed[name]
     curr[name] = data
     successful[name] = data
   }
 
-  shouldCommit := forceUpdate && len(successful) > 0 || shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
+  shouldCommit := changed["cn.mmdb"] || changed["asn.mmdb"]
   if shouldCommit {
     commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr)
     if err != nil {
