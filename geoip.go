@@ -601,7 +601,11 @@ func parsePrefix(line string) (netip.Prefix, error) {
     if pfx.Bits() < 96 { return netip.Prefix{}, errors.New("invalid IPv4-mapped prefix") }
     pfx = netip.PrefixFrom(pfx.Addr().Unmap(), pfx.Bits()-96)
   }
-  return pfx.Masked(), nil
+  pfx = pfx.Masked()
+  if pfx.Addr().Is4() && pfx.Bits() < 8 || pfx.Addr().Is6() && pfx.Bits() < 16 {
+    return netip.Prefix{}, fmt.Errorf("prefix %s is too broad", pfx)
+  }
+  return pfx, nil
 }
 
 func processCNPrefixes(bld *netipx.IPSetBuilder) error {
