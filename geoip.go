@@ -1223,6 +1223,7 @@ func publish(result buildResult, forceUpdate bool) error {
   }
 
   oldHashes := make(map[string]string, 2)
+  oldDatabases := make(map[string][]byte, 2)
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
@@ -1231,6 +1232,7 @@ func publish(result buildResult, forceUpdate bool) error {
       }
       if found {
         oldHashes[name] = sha256Bytes(data)
+        oldDatabases[name] = data
       }
     }
   }
@@ -1242,6 +1244,7 @@ func publish(result buildResult, forceUpdate bool) error {
   shouldPublish := make(map[string]bool, 2)
   changed := make(map[string]bool, 2)
   successful := make(map[string][]byte, 2)
+  rebuilt := make(map[string]bool, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
     if !item.Success {
@@ -1257,6 +1260,7 @@ func publish(result buildResult, forceUpdate bool) error {
     changed[name] = item.SHA256 != oldHashes[name]
     shouldPublish[name] = forceUpdate || changed[name]
     successful[name] = data
+    rebuilt[name] = true
   }
 
   commitDatabases := make(map[string][]byte, 2)
@@ -1288,7 +1292,21 @@ func publish(result buildResult, forceUpdate bool) error {
     }
   }
 
-  releaseStatus, releaseErr := publishRelease(repo, successful, forceUpdate)
+  releaseDatabases := make(map[string][]byte, 2)
+  for name, data := range oldDatabases {
+    releaseDatabases[name] = data
+  }
+  for name, data := range successful {
+    releaseDatabases[name] = data
+  }
+
+  releaseStatus := "skipped: incomplete mmdb snapshot"
+  var releaseErr error
+  if len(releaseDatabases) == 2 {
+    releaseStatus, releaseErr = publishRelease(repo, releaseDatabases, forceUpdate, rebuilt)
+  } else {
+    fmt.Fprintln(os.Stderr, "GitHub Release skipped: mmdb branch does not contain both databases")
+  }
 
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
@@ -1667,11 +1685,15 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) {
 }
 
 // publishRelease 按触发方式发布本次成功构建的数据库。
-func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) (string, error) {
-  if len(databases) == 0 {
-    return "skipped: no successful databases", nil
+func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, rebuilt map[string]bool) (string, error) {
+  if len(databases) != 2 {
+    return "failed", errors.New("Release snapshot must contain both databases")
   }
-  for name, data := range databases {
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    data, ok := databases[name]
+    if !ok {
+      return "failed", fmt.Errorf("Release snapshot is missing %s", name)
+    }
     if name != "cn.mmdb" && name != "asn.mmdb" {
       return "failed", fmt.Errorf("unexpected database: %s", name)
     }
@@ -1702,18 +1724,7 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
       return "failed", err
     }
     if same {
-      return "skipped: successful database contents unchanged", nil
-    }
-    matchesNotes := true
-    for name, data := range databases {
-      if !strings.Contains(latest.Body, name+" SHA-256: "+sha256Bytes(data)) {
-        matchesNotes = false
-        break
-      }
-    }
-    if matchesNotes {
-      release = *latest
-      tag = release.TagName
+      return "skipped: complete database snapshot unchanged", nil
     }
   }
 
@@ -1722,8 +1733,12 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
     tag = nextReleaseTag(releases, now)
     notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-      if data, ok := databases[name]; ok {
-        notes += fmt.Sprintf("\n%s SHA-256: %s", name, sha256Bytes(data))
+      data := databases[name]
+      notes += fmt.Sprintf("\n%s SHA-256: %s", name, sha256Bytes(data))
+      if rebuilt[name] {
+        notes += "\n" + name + ": built in this run"
+      } else {
+        notes += "\n" + name + ": retained from previous mmdb snapshot"
       }
     }
     var err error
@@ -1749,14 +1764,10 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
     uploaded++
   }
   if len(uploadErrors) > 0 {
-    if created && uploaded == 0 {
+    if created {
       deleteGitHubRelease(repo, release, tag)
     }
-    status := "failed"
-    if uploaded > 0 {
-      status = "published partially: " + tag
-    }
-    return status, fmt.Errorf("Release %s upload errors: %s", tag, strings.Join(uploadErrors, "; "))
+    return "failed", fmt.Errorf("Release %s upload errors: %s", tag, strings.Join(uploadErrors, "; "))
   }
   return "published: " + tag, nil
 }
