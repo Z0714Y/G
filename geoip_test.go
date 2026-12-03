@@ -2,6 +2,7 @@ package main
 
 import (
   "net/netip"
+  "os"
   "testing"
 
   "go4.org/netipx"
@@ -126,6 +127,24 @@ func TestArchiveEntrySizeAllowed(t *testing.T) {
     if got := archiveEntrySizeAllowed(test.total, test.size); got != test.want {
       t.Errorf("archiveEntrySizeAllowed(%d, %d) = %t, want %t", test.total, test.size, got, test.want)
     }
+  }
+}
+
+func TestOpenValidatedMMDBRejectsOversizedFile(t *testing.T) {
+  file, err := os.CreateTemp(t.TempDir(), "oversized-*.mmdb")
+  if err != nil {
+    t.Fatal(err)
+  }
+  if err := file.Truncate(maxDatabaseBytes + 1); err != nil {
+    file.Close()
+    t.Fatal(err)
+  }
+  path := file.Name()
+  if err := file.Close(); err != nil {
+    t.Fatal(err)
+  }
+  if _, err := openValidatedMMDB(path, "GeoLite2-Country"); err == nil {
+    t.Fatal("expected oversized MMDB file to be rejected")
   }
 }
 
