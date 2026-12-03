@@ -292,6 +292,18 @@ jobs:
           EOF
           go run compare.go | tee comparison.txt
           {
+            echo "## 原始数据记录核查"
+            echo
+            echo "IPv4 1.32.192 相关记录："
+            grep -F "1.32.192." testdata/ipv4_source.txt | head -n 8 || true
+            echo
+            echo "IPv6 2001:288 相关记录："
+            grep -F "2001:288:" testdata/ipv6_source.txt | head -n 8 || true
+            echo
+            echo "IPv6 2001:420 相关记录："
+            grep -F "2001:420:" testdata/ipv6_source.txt | head -n 8 || true
+          } | tee source-samples.txt
+          {
             echo "## ip2region 与当前 cn.mmdb 差异及 ipapi.is 交叉验证"
             echo
             echo "ip2region Commit：ac864b6e19012e68cbd45c7f6bdfb4a69898d78c"
@@ -301,4 +313,6 @@ jobs:
             echo "ipapi.is：固定 Git Commit d722911f，免费数据 CC BY-SA 4.0，仅用于交叉验证。"
             echo
             cat comparison.txt
+            echo
+            cat source-samples.txt
           } >> "$GITHUB_STEP_SUMMARY"
