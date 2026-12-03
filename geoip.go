@@ -1480,6 +1480,7 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
     "prerelease": false,
   }
   output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/releases", payload)
+  created := err == nil
   if err != nil {
     recovered, lookupErr := githubAPIRequest(http.MethodGet, "repos/"+repo+"/releases/tags/"+url.PathEscape(tag), nil)
     if lookupErr != nil {
@@ -1493,6 +1494,7 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
       return githubRelease{}, false, fmt.Errorf("Release tag %s exists but does not match this publication", tag)
     }
     output = recovered
+    created = true
   }
   var release githubRelease
   if err := json.Unmarshal(output, &release); err != nil {
@@ -1504,7 +1506,7 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
   if release.ID == 0 || release.UploadURL == "" {
     return githubRelease{}, false, errors.New("GitHub returned an incomplete Release response")
   }
-  return release, err == nil, nil
+  return release, created, nil
 }
 
 // uploadReleaseAsset 更新附件；新文件验证成功前保留旧文件副本。
