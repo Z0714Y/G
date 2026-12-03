@@ -377,7 +377,7 @@ func cnBuild(config map[string]any) databaseResult {
     return fail(fmt.Errorf("insufficient CN source coverage: IPv4 sources=%d, IPv6 sources=%d, minimum=%d", sourceCount4, sourceCount6, minCNSourceCount))
   }
 
-  if err := processCNPrefixes(bld, hasPriv); err != nil {
+  if err := processCNPrefixes(bld); err != nil {
     return fail(fmt.Errorf("CN range processing: %w", err))
   }
   out := filepath.Join(output.OutputDir, output.OutputName)
@@ -586,7 +586,7 @@ func parsePrefix(line string) (netip.Prefix, error) {
   return pfx.Masked(), nil
 }
 
-func processCNPrefixes(bld *netipx.IPSetBuilder, _ bool) error {
+func processCNPrefixes(bld *netipx.IPSetBuilder) error {
   private, err := reservedIPSet()
   if err != nil {
     return err
