@@ -767,26 +767,27 @@ func validateCNDatabase(path string, includePrivate bool) error {
   }
   defer reader.Close()
   hasCN, hasPriv, has4, has6 := false, false, false, false
+  hasPriv4, hasPriv6 := false, false
   for network := range reader.Networks() {
     var record geoip2.Country
     if err := network.Decode(&record); err != nil { return err }
     code := strings.ToUpper(record.Country.ISOCode)
+    isIPv4, isIPv6 := network.Prefix().Addr().Is4(), network.Prefix().Addr().Is6()
     switch code {
     case "CN":
       hasCN = true
-      if network.Prefix().Addr().Is4() {
-        has4 = true
-      } else if network.Prefix().Addr().Is6() {
-        has6 = true
-      }
+      has4 = has4 || isIPv4
+      has6 = has6 || isIPv6
     case "PRIVATE":
       hasPriv = true
+      hasPriv4 = hasPriv4 || isIPv4
+      hasPriv6 = hasPriv6 || isIPv6
     default:
       return fmt.Errorf("unexpected country code %q in CN MMDB", code)
     }
   }
-  if !hasCN || !has4 || !has6 || includePrivate && !hasPriv || !includePrivate && hasPriv {
-    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, IPv4=%t, IPv6=%t, PRIVATE=%t, expected PRIVATE=%t", hasCN, has4, has6, hasPriv, includePrivate)
+  if !hasCN || !has4 || !has6 || includePrivate && (!hasPriv || !hasPriv4 || !hasPriv6) || !includePrivate && hasPriv {
+    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, IPv4=%t, IPv6=%t, PRIVATE=%t, PRIVATE IPv4=%t, PRIVATE IPv6=%t, expected PRIVATE=%t", hasCN, has4, has6, hasPriv, hasPriv4, hasPriv6, includePrivate)
   }
   return nil
 }
