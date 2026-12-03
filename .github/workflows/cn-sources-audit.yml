@@ -41,16 +41,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo curl -fsSL https://repo.ipfire.org/debian/libloc/master/E4D20FA6FAA108D54ABDFC6541836ADF9D5E2AD9.asc -o /usr/share/keyrings/libloc.asc
-          echo "deb [signed-by=/usr/share/keyrings/libloc.asc] https://repo.ipfire.org/debian/libloc/master $(. /etc/os-release && echo "$VERSION_CODENAME") main" | sudo tee /etc/apt/sources.list.d/libloc.list
-          sudo apt-get update
-          sudo apt-get install -y location
-          sudo location update
-          sudo location verify
-          sudo location list-networks-by-cc --format=list CN > data/ipfire-cn.txt
-          test -s data/ipfire-cn.txt
-          sudo location version
-          wc -l data/ipfire-cn.txt
+          docker run --rm -v "$PWD/data:/data" debian:trixie-slim bash -euxo pipefail -c '
+            apt-get update
+            apt-get install -y ca-certificates curl
+            curl -fsSL https://repo.ipfire.org/debian/libloc/master/E4D20FA6FAA108D54ABDFC6541836ADF9D5E2AD9.asc -o /usr/share/keyrings/libloc.asc
+            echo "deb [signed-by=/usr/share/keyrings/libloc.asc] https://repo.ipfire.org/debian/libloc/master trixie main" > /etc/apt/sources.list.d/libloc.list
+            apt-get update
+            apt-get install -y location
+            location update
+            location verify
+            location list-networks-by-cc --format=list CN > /data/ipfire-cn.txt
+            test -s /data/ipfire-cn.txt
+            location version
+            wc -l /data/ipfire-cn.txt
+          '
 
       - name: 下载需要账户令牌的数据源
         shell: bash
