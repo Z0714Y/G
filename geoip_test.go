@@ -112,3 +112,25 @@ func TestArchiveEntrySizeAllowed(t *testing.T) {
     }
   }
 }
+
+func TestValidatePrivateSourceURL(t *testing.T) {
+  tests := []struct {
+    url   string
+    valid bool
+  }{
+    {"https://raw.githubusercontent.com/user/repo/main/file", true},
+    {"http://raw.githubusercontent.com/user/repo/main/file", false},
+    {"https://example.com/file", false},
+    {"https://user:pass@raw.githubusercontent.com/user/repo/main/file", false},
+    {"https://raw.githubusercontent.com.evil.example/file", false},
+  }
+
+  for _, test := range tests {
+    err := validatePrivateSourceURL(test.url)
+    if test.valid && err != nil {
+      t.Errorf("validatePrivateSourceURL(%q): %v", test.url, err)
+    } else if !test.valid && err == nil {
+      t.Errorf("validatePrivateSourceURL(%q) unexpectedly succeeded", test.url)
+    }
+  }
+}
