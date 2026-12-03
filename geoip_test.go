@@ -1,0 +1,116 @@
+package main
+
+import (
+  "net/netip"
+  "testing"
+
+  "go4.org/netipx"
+)
+
+func TestParsePrefix(t *testing.T) {
+  tests := []struct {
+    input string
+    want  string
+    valid bool
+  }{
+    {"192.0.2.1", "192.0.2.1/32", true},
+    {"192.0.2.129/24", "192.0.2.0/24", true},
+    {"::ffff:192.0.2.1", "192.0.2.1/32", true},
+    {"::ffff:192.0.2.0/120", "192.0.2.0/24", true},
+    {"::ffff:192.0.2.0/95", "", false},
+    {"not-an-ip", "", false},
+  }
+
+  for _, test := range tests {
+    got, err := parsePrefix(test.input)
+    if test.valid {
+      if err != nil {
+        t.Errorf("parsePrefix(%q): %v", test.input, err)
+        continue
+      }
+      if got.String() != test.want {
+        t.Errorf("parsePrefix(%q) = %s, want %s", test.input, got, test.want)
+      }
+    } else if err == nil {
+      t.Errorf("parsePrefix(%q) unexpectedly succeeded: %s", test.input, got)
+    }
+  }
+}
+
+func TestParseTextIPRanges(t *testing.T) {
+  builder := new(netipx.IPSetBuilder)
+  data := []byte("\ufeff192.0.2.0/24\n# comment\n198.51.100.1\ninvalid\n")
+
+  count, err := parseTextIPRanges(builder, data, "ipv4")
+  if err != nil {
+    t.Fatal(err)
+  }
+  if count != 2 {
+    t.Fatalf("valid count = %d, want 2", count)
+  }
+
+  set, err := builder.IPSet()
+  if err != nil {
+    t.Fatal(err)
+  }
+  for _, address := range []string{"192.0.2.1", "198.51.100.1"} {
+    if !set.Contains(netip.MustParseAddr(address)) {
+      t.Errorf("result does not contain %s", address)
+    }
+  }
+
+  empty := new(netipx.IPSetBuilder)
+  if _, err := parseTextIPRanges(empty, []byte("2001:db8::/32\n"), "ipv4"); err == nil {
+    t.Fatal("expected address-family mismatch to fail")
+  }
+  emptySet, err := empty.IPSet()
+  if err != nil {
+    t.Fatal(err)
+  }
+  if len(emptySet.Prefixes()) != 0 {
+    t.Fatal("failed source modified the destination set")
+  }
+}
+
+func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
+  for _, includePrivate := range []bool{false, true} {
+    builder := new(netipx.IPSetBuilder)
+    builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
+    builder.AddPrefix(netip.MustParsePrefix("1.1.1.0/24"))
+
+    if err := processCNPrefixes(builder, includePrivate); err != nil {
+      t.Fatal(err)
+    }
+    set, err := builder.IPSet()
+    if err != nil {
+      t.Fatal(err)
+    }
+    if set.Contains(netip.MustParseAddr("10.1.2.3")) {
+      t.Errorf("includePrivate=%t: reserved address remained in CN set", includePrivate)
+    }
+    if !set.Contains(netip.MustParseAddr("1.1.1.1")) {
+      t.Errorf("includePrivate=%t: public address was removed", includePrivate)
+    }
+  }
+}
+
+func TestArchiveEntrySizeAllowed(t *testing.T) {
+  tests := []struct {
+    total uint64
+    size  uint64
+    want  bool
+  }{
+    {0, 0, true},
+    {0, uint64(maxArchiveEntryBytes), true},
+    {0, uint64(maxArchiveEntryBytes) + 1, false},
+    {uint64(maxArchiveBytes), 0, true},
+    {uint64(maxArchiveBytes), 1, false},
+    {uint64(maxArchiveBytes) + 1, 0, false},
+  }
+
+  for _, test := range tests {
+    if got := archiveEntrySizeAllowed(test.total, test.size); got != test.want {
+      t.Errorf("archiveEntrySizeAllowed(%d, %d) = %t, want %t", test.total, test.size, got, test.want)
+    }
+  }
+}
