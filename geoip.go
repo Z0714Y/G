@@ -660,7 +660,7 @@ func writerPrivateIPSet() (*netipx.IPSet, error) {
   private.AddSet(reserved)
   private.RemoveSet(aliasSet)
   return private.IPSet()
-})
+}
 
 
 // --- CN MMDB 写入与校验 ---
