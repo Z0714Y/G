@@ -1594,6 +1594,7 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
     }
   }
   var release githubRelease
+  tag := ""
   created := false
   if latest != nil {
     same, err := releaseAssetsMatch(repo, *latest, databases)
@@ -1606,12 +1607,13 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
     if strings.Contains(latest.Body, "cn.mmdb SHA-256: "+sha256Bytes(databases["cn.mmdb"])) &&
       strings.Contains(latest.Body, "asn.mmdb SHA-256: "+sha256Bytes(databases["asn.mmdb"])) {
       release = *latest
+      tag = release.TagName
     }
   }
 
   if release.ID == 0 {
     now := time.Now().In(time.FixedZone("CST", 8*60*60))
-    tag := nextReleaseTag(releases, now)
+    tag = nextReleaseTag(releases, now)
     notes := fmt.Sprintf(
       "Build time: %s\ncn.mmdb SHA-256: %s\nasn.mmdb SHA-256: %s",
       now.Format("2006-01-02 15:04:05 CST"),
