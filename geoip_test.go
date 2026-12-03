@@ -73,24 +73,22 @@ func TestParseTextIPRanges(t *testing.T) {
 }
 
 func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
-  for _, includePrivate := range []bool{false, true} {
-    builder := new(netipx.IPSetBuilder)
-    builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
-    builder.AddPrefix(netip.MustParsePrefix("1.1.1.0/24"))
+  builder := new(netipx.IPSetBuilder)
+  builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
+  builder.AddPrefix(netip.MustParsePrefix("1.1.1.0/24"))
 
-    if err := processCNPrefixes(builder); err != nil {
-      t.Fatal(err)
-    }
-    set, err := builder.IPSet()
-    if err != nil {
-      t.Fatal(err)
-    }
-    if set.Contains(netip.MustParseAddr("10.1.2.3")) {
-      t.Errorf("includePrivate=%t: reserved address remained in CN set", includePrivate)
-    }
-    if !set.Contains(netip.MustParseAddr("1.1.1.1")) {
-      t.Errorf("includePrivate=%t: public address was removed", includePrivate)
-    }
+  if err := processCNPrefixes(builder); err != nil {
+    t.Fatal(err)
+  }
+  set, err := builder.IPSet()
+  if err != nil {
+    t.Fatal(err)
+  }
+  if set.Contains(netip.MustParseAddr("10.1.2.3")) {
+    t.Error("reserved address remained in CN set")
+  }
+  if !set.Contains(netip.MustParseAddr("1.1.1.1")) {
+    t.Error("public address was removed")
   }
 }
 
