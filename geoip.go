@@ -3,6 +3,7 @@ package main
 
 import (
   "archive/zip"
+  "bufio"
   "bytes"
   "crypto/sha256"
   "encoding/base64"
@@ -74,6 +75,7 @@ const (
   maxDatabaseBytes = 512 * 1024 * 1024
   maxHTTPAttempts = 3
   maxSourceWorkers = 4
+  minCNSourceCount = 2
   largeDownloadTimeout = 15 * time.Minute
 )
 
@@ -315,13 +317,18 @@ func cnBuild(config map[string]any) databaseResult {
     }
   }
   bld := new(netipx.IPSetBuilder)
-  has4, has6 := false, false
+  sourceCount4, sourceCount6 := 0, 0
   if hasCSV {
     count4, count6, csvErr := parseMaxMindCountryCSV(paths, bld)
     if csvErr != nil {
       fmt.Fprintf(os.Stderr, "CN CSV source skipped: %v\n", csvErr)
     } else {
-      has4, has6 = count4 > 0, count6 > 0
+      if count4 > 0 {
+        sourceCount4++
+      }
+      if count6 > 0 {
+        sourceCount6++
+      }
     }
   }
 
@@ -360,13 +367,15 @@ func cnBuild(config map[string]any) databaseResult {
         continue
       }
       if family == "ipv4" && count > 0 {
-        has4 = true
+        sourceCount4++
       } else if family == "ipv6" && count > 0 {
-        has6 = true
+        sourceCount6++
       }
     }
   }
-  if !has4 || !has6 { return fail(fmt.Errorf("insufficient CN sources: IPv4=%t, IPv6=%t", has4, has6)) }
+  if sourceCount4 < minCNSourceCount || sourceCount6 < minCNSourceCount {
+    return fail(fmt.Errorf("insufficient CN source coverage: IPv4 sources=%d, IPv6 sources=%d, minimum=%d", sourceCount4, sourceCount6, minCNSourceCount))
+  }
 
   if err := processCNPrefixes(bld, hasPriv); err != nil {
     return fail(fmt.Errorf("CN range processing: %w", err))
@@ -521,24 +530,23 @@ func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (in
   }
   source := new(netipx.IPSetBuilder)
   valid, invalid := 0, 0
-  data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-  lines := strings.Split(string(data), "\n")
-  for _, line := range lines {
-    line = strings.TrimSpace(line)
+  scanner := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})))
+  scanner.Buffer(make([]byte, 64*1024), 1<<20)
+  for scanner.Scan() {
+    line := strings.TrimSpace(scanner.Text())
     if line == "" || strings.HasPrefix(line, "#") {
       continue
     }
     pfx, err := parsePrefix(line)
-    if err != nil {
-      invalid++
-      continue
-    }
-    if family == "ipv4" && !pfx.Addr().Is4() || family == "ipv6" && !pfx.Addr().Is6() {
+    if err != nil || family == "ipv4" && !pfx.Addr().Is4() || family == "ipv6" && !pfx.Addr().Is6() {
       invalid++
       continue
     }
     source.AddPrefix(pfx)
     valid++
+  }
+  if err := scanner.Err(); err != nil {
+    return 0, fmt.Errorf("read %s source: %w", family, err)
   }
   if valid == 0 {
     return 0, fmt.Errorf("no valid %s ranges", family)
@@ -578,14 +586,12 @@ func parsePrefix(line string) (netip.Prefix, error) {
   return pfx.Masked(), nil
 }
 
-func processCNPrefixes(bld *netipx.IPSetBuilder, includePrivate bool) error {
-  if includePrivate {
-    private, err := reservedIPSet()
-    if err != nil {
-      return err
-    }
-    bld.RemoveSet(private)
+func processCNPrefixes(bld *netipx.IPSetBuilder, _ bool) error {
+  private, err := reservedIPSet()
+  if err != nil {
+    return err
   }
+  bld.RemoveSet(private)
   return nil
 }
 
@@ -653,12 +659,12 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
     }
   }
   if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil { return err }
-  temp := out + ".tmp"
-  file, err := os.Create(temp)
+  file, err := os.CreateTemp(filepath.Dir(out), "."+filepath.Base(out)+"-*.tmp")
   if err != nil { return err }
+  temp := file.Name()
+  defer os.Remove(temp)
   _, writeErr := writer.WriteTo(file)
   closeErr := file.Close()
-  defer os.Remove(temp)
   if writeErr != nil { return writeErr }
   if closeErr != nil { return closeErr }
   if err := os.Rename(temp, out); err != nil { return err }
@@ -1015,8 +1021,9 @@ func fetchSource(uri, token string, maxBytes int64) ([]byte, error) {
 
 // fetchHTTP 统一处理 HTTPS GET、鉴权、响应大小限制和临时错误重试。
 func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, int, error) {
-  if !strings.HasPrefix(uri, "https://") {
-    return nil, 0, errors.New("request URL must use HTTPS")
+  parsedURL, err := url.Parse(uri)
+  if err != nil || parsedURL.Scheme != "https" || parsedURL.Hostname() == "" || parsedURL.User != nil {
+    return nil, 0, errors.New("request URL must be a valid HTTPS URL without user information")
   }
   if maxBytes <= 0 {
     return nil, 0, errors.New("response size limit must be positive")
