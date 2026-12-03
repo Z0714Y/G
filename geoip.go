@@ -101,6 +101,7 @@ func run() error {
     trigger = "manual"
   }
 
+  forceUpdate := os.Getenv("FORCE_UPDATE") == "true"
   result := buildResult{Trigger: trigger}
   config, configErr := readGeoIPConfig()
   // CN 与 ASN 并行执行；任意一个构建成功，即可继续发布成功的数据库。
@@ -112,7 +113,7 @@ func run() error {
       result.CN = databaseResult{Error: configErr.Error()}
       return
     }
-    result.CN = cnBuild(config)
+    result.CN = cnBuild(config, forceUpdate)
   }()
   go func() {
     defer wg.Done()
@@ -120,14 +121,13 @@ func run() error {
       result.ASN = databaseResult{Error: configErr.Error()}
       return
     }
-    result.ASN = asnBuild(config)
+    result.ASN = asnBuild(config, forceUpdate)
   }()
   wg.Wait()
 
   writeJobSummary(result)
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
 
-  forceUpdate := os.Getenv("FORCE_UPDATE") == "true"
   if !result.CN.Success && !result.ASN.Success {
     if result.CN.Disabled && result.ASN.Disabled {
       return nil
@@ -158,7 +158,7 @@ func readGeoIPConfig() (map[string]any, error) {
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
 // cnBuild 汇总已启用的中国 IP 数据源，并构建、校验最终数据库。
-func cnBuild(config map[string]any) databaseResult {
+func cnBuild(config map[string]any, forceUpdate bool) databaseResult {
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error()} }
   inputs, ok := config["input"].([]any)
   if !ok {
@@ -329,7 +329,7 @@ func cnBuild(config map[string]any) databaseResult {
     return fail(fmt.Errorf("CN range processing: %w", err))
   }
   out := filepath.Join(output.OutputDir, output.OutputName)
-  if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
+  if err := buildCNDatabase(cnDB, out, bld, hasPriv, forceUpdate); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
   if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   hash, err := sha256File(out)
   if err != nil { return fail(err) }
@@ -561,11 +561,14 @@ var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
 
 // --- CN MMDB 写入与校验 ---
 // buildCNDatabase 将已完成 PRIVATE 排除处理的 CN 网段写入 MMDB，并追加 PRIVATE 分类。
-func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
+func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate, forceUpdate bool) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
   defer source.Close()
   epoch := int64(source.Metadata.BuildEpoch)
+  if forceUpdate {
+    epoch = time.Now().Unix()
+  }
   record, err := findChinaRecord(source)
   if err != nil { return err }
 
@@ -768,7 +771,7 @@ func validateASNDatabase(path string) error {
 
 // --- ASN 数据构建与校验 ---
 // asnBuild 独立获取、校验并生成 ASN 数据库，不依赖 CN 数据库构建结果。
-func asnBuild(config map[string]any) databaseResult {
+func asnBuild(config map[string]any, forceUpdate bool) databaseResult {
   fail := func(err error) databaseResult { return databaseResult{Error:err.Error()} }
   inputs, ok := config["input"].([]any)
   if !ok {
@@ -822,7 +825,11 @@ func asnBuild(config map[string]any) databaseResult {
     return fail(fmt.Errorf("ASN.mmdb: %w", err))
   }
   target := filepath.Join(output.OutputDir, output.OutputName)
-  if err := copyFile(source, target); err != nil {
+  if forceUpdate {
+    if err := rewriteASNBuildEpoch(source, target); err != nil {
+      return fail(fmt.Errorf("ASN metadata update: %w", err))
+    }
+  } else if err := copyFile(source, target); err != nil {
     return fail(err)
   }
   if err := validateASNDatabase(target); err != nil {
@@ -831,6 +838,32 @@ func asnBuild(config map[string]any) databaseResult {
   hash, err := sha256File(target)
   if err != nil { return fail(err) }
   return databaseResult{Success:true, Path:target, SHA256:hash}
+}
+
+// rewriteASNBuildEpoch 仅更新 ASN 数据库的构建时间，并保留原始记录与元数据。
+func rewriteASNBuildEpoch(source, target string) error {
+  writer, err := mmdbwriter.Load(source, mmdbwriter.Options{BuildEpoch: time.Now().Unix()})
+  if err != nil {
+    return err
+  }
+  if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+    return err
+  }
+  temp, err := os.CreateTemp(filepath.Dir(target), ".asn-mmdb-*")
+  if err != nil {
+    return err
+  }
+  tempPath := temp.Name()
+  defer os.Remove(tempPath)
+  _, writeErr := writer.WriteTo(temp)
+  closeErr := temp.Close()
+  if writeErr != nil {
+    return writeErr
+  }
+  if closeErr != nil {
+    return closeErr
+  }
+  return os.Rename(tempPath, target)
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
