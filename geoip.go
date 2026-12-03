@@ -114,7 +114,7 @@ func run() error {
       result.CN = databaseResult{Error: configErr.Error()}
       return
     }
-    result.CN = cnBuild(config, forceUpdate)
+    result.CN = cnBuild(config)
   }()
   go func() {
     defer wg.Done()
@@ -176,7 +176,7 @@ func readGeoIPConfig() (map[string]any, error) {
       inputType == "maxmindCountryMMDB" && action == "use" ||
       inputType == "maxmindGeoLite2CountryCSV" && action == "add" ||
       inputType == "text" && action == "add" ||
-      inputType == "private" && action == "add",
+      inputType == "private" && action == "add"
     ) || database == "asn" && inputType == "maxmindMMDB" && action == "copy"
     if !valid {
       return nil, fmt.Errorf("config.json: input %d has an unsupported database, type, or action", i)
@@ -198,7 +198,7 @@ func readGeoIPConfig() (map[string]any, error) {
 
 // --- CN 数据构建：数据源获取、筛选与转换 ---
 // cnBuild 汇总已启用的中国 IP 数据源，并构建、校验最终数据库。
-func cnBuild(config map[string]any, forceUpdate bool) databaseResult {
+func cnBuild(config map[string]any) databaseResult {
   fail := func(err error) databaseResult { return databaseResult{Error: err.Error()} }
   inputs, ok := config["input"].([]any)
   if !ok {
@@ -1582,6 +1582,27 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
   }
   resp, err := uploadClient.Do(req)
   if err != nil {
+    recovered, lookupErr := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
+    if lookupErr == nil {
+      var latest githubRelease
+      if json.Unmarshal(recovered, &latest) == nil {
+        for _, existing := range latest.Assets {
+          if existing.Name != name || existing.ID <= 0 {
+            continue
+          }
+          if existing.Digest == expectedDigest {
+            return nil
+          }
+          downloaded, downloadErr := downloadGitHubAsset(repo, existing.ID)
+          if downloadErr == nil && sha256Bytes(downloaded) == sha256Bytes(data) {
+            return nil
+          }
+          if _, deleteErr := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, existing.ID), nil); deleteErr != nil {
+            return fmt.Errorf("upload %s outcome is uncertain and cleanup failed: %w", name, deleteErr)
+          }
+        }
+      }
+    }
     return fmt.Errorf("upload %s: %w", name, err)
   }
   response, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -1599,18 +1620,24 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
   if asset.Name != name || asset.ID <= 0 {
     return fmt.Errorf("uploaded %s asset identity is invalid", name)
   }
+  verifyErr := error(nil)
   if asset.Digest != "" {
     if asset.Digest != expectedDigest {
-      return fmt.Errorf("uploaded %s asset integrity check failed", name)
+      verifyErr = errors.New("digest mismatch")
     }
-    return nil
+  } else {
+    downloaded, err := downloadGitHubAsset(repo, asset.ID)
+    if err != nil {
+      verifyErr = err
+    } else if sha256Bytes(downloaded) != sha256Bytes(data) {
+      verifyErr = errors.New("downloaded content mismatch")
+    }
   }
-  downloaded, err := downloadGitHubAsset(repo, asset.ID)
-  if err != nil {
-    return fmt.Errorf("verify uploaded %s asset: %w", name, err)
-  }
-  if sha256Bytes(downloaded) != sha256Bytes(data) {
-    return fmt.Errorf("uploaded %s asset integrity check failed", name)
+  if verifyErr != nil {
+    if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, asset.ID), nil); err != nil {
+      return fmt.Errorf("verify uploaded %s asset: %v; cleanup failed: %w", name, verifyErr, err)
+    }
+    return fmt.Errorf("verify uploaded %s asset: %w", name, verifyErr)
   }
   return nil
 }
