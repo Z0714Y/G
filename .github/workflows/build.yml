@@ -2,7 +2,7 @@ name: build.yml
 
 on:
   schedule:
-    - cron: "9 9 * * *"
+    - cron: "15 9 * * *"
   workflow_dispatch:
 
 permissions:
