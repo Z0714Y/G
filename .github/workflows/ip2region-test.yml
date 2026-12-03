@@ -215,16 +215,36 @@ jobs:
           func stats(label string, set *netipx.IPSet) {
             prefixes := set.Prefixes()
             v4, v6 := 0, 0
-            total := new(big.Int)
+            v4Total, v6Total := new(big.Int), new(big.Int)
             for _, prefix := range prefixes {
+              count := new(big.Int).Lsh(big.NewInt(1), uint(prefix.Addr().BitLen()-prefix.Bits()))
               if prefix.Addr().Is4() {
                 v4++
+                v4Total.Add(v4Total, count)
               } else {
                 v6++
+                v6Total.Add(v6Total, count)
               }
-              total.Add(total, new(big.Int).Lsh(big.NewInt(1), uint(prefix.Addr().BitLen()-prefix.Bits())))
             }
-            fmt.Printf("%s: CIDR=%d, IPv4=%d, IPv6=%d, IP数量=%s\n", label, len(prefixes), v4, v6, total.String())
+            fmt.Printf("%s: CIDR=%d, IPv4 CIDR=%d（IP=%s）, IPv6 CIDR=%d（IP=%s）\n", label, len(prefixes), v4, v4Total.String(), v6, v6Total.String())
+          }
+
+          func samples(label string, set *netipx.IPSet, limit int) {
+            fmt.Println(label)
+            prefixes := set.Prefixes()
+            for _, ipv4 := range []bool{true, false} {
+              count := 0
+              for _, prefix := range prefixes {
+                if prefix.Addr().Is4() != ipv4 {
+                  continue
+                }
+                if count == limit {
+                  break
+                }
+                fmt.Println(prefix)
+                count++
+              }
+            }
           }
 
           func main() {
@@ -259,6 +279,8 @@ jobs:
             stats("新增中 ipapi.is 明确标为 CN", addedConfirmedCN)
             stats("新增中 ipapi.is 明确标为非 CN", addedOther)
             stats("新增中 ipapi.is 未覆盖", addedUncovered)
+            samples("ipapi.is 明确标为非 CN 的新增样本（IPv4 后 IPv6，各 12 条）", addedOther, 12)
+            samples("ipapi.is 明确标为 CN 的新增样本（IPv4 后 IPv6，各 12 条）", addedConfirmedCN, 12)
           }
 
           func check(err error) {
