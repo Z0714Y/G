@@ -1593,6 +1593,8 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
       latest = item
     }
   }
+  var release githubRelease
+  created := false
   if latest != nil {
     same, err := releaseAssetsMatch(repo, *latest, databases)
     if err != nil {
@@ -1601,19 +1603,26 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
     if same {
       return "skipped: database contents unchanged", nil
     }
+    if strings.Contains(latest.Body, "cn.mmdb SHA-256: "+sha256Bytes(databases["cn.mmdb"])) &&
+      strings.Contains(latest.Body, "asn.mmdb SHA-256: "+sha256Bytes(databases["asn.mmdb"])) {
+      release = *latest
+    }
   }
 
-  now := time.Now().In(time.FixedZone("CST", 8*60*60))
-  tag := nextReleaseTag(releases, now)
-  notes := fmt.Sprintf(
-    "Build time: %s\ncn.mmdb SHA-256: %s\nasn.mmdb SHA-256: %s",
-    now.Format("2006-01-02 15:04:05 CST"),
-    sha256Bytes(databases["cn.mmdb"]),
-    sha256Bytes(databases["asn.mmdb"]),
-  )
-  release, created, err := createGitHubRelease(repo, tag, notes)
-  if err != nil {
-    return "failed", fmt.Errorf("create Release %s: %w", tag, err)
+  if release.ID == 0 {
+    now := time.Now().In(time.FixedZone("CST", 8*60*60))
+    tag := nextReleaseTag(releases, now)
+    notes := fmt.Sprintf(
+      "Build time: %s\ncn.mmdb SHA-256: %s\nasn.mmdb SHA-256: %s",
+      now.Format("2006-01-02 15:04:05 CST"),
+      sha256Bytes(databases["cn.mmdb"]),
+      sha256Bytes(databases["asn.mmdb"]),
+    )
+    var err error
+    release, created, err = createGitHubRelease(repo, tag, notes)
+    if err != nil {
+      return "failed", fmt.Errorf("create Release %s: %w", tag, err)
+    }
   }
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     if err := uploadReleaseAsset(release, repo, name, databases[name]); err != nil {
