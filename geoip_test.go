@@ -17,6 +17,11 @@ func TestParsePrefix(t *testing.T) {
     {"192.0.2.129/24", "192.0.2.0/24", true},
     {"::ffff:192.0.2.1", "192.0.2.1/32", true},
     {"::ffff:192.0.2.0/120", "192.0.2.0/24", true},
+    {"1.0.0.0/8", "1.0.0.0/8", true},
+    {"2400::/16", "2400::/16", true},
+    {"0.0.0.0/0", "", false},
+    {"::/0", "", false},
+    {"::ffff:0:0/96", "", false},
     {"::ffff:192.0.2.0/95", "", false},
     {"not-an-ip", "", false},
   }
@@ -62,6 +67,9 @@ func TestParseTextIPRanges(t *testing.T) {
   empty := new(netipx.IPSetBuilder)
   if _, err := parseTextIPRanges(empty, []byte("2001:db8::/32\n"), "ipv4"); err == nil {
     t.Fatal("expected address-family mismatch to fail")
+  }
+  if _, err := parseTextIPRanges(empty, []byte("::/0\n"), "ipv6"); err == nil {
+    t.Fatal("expected overly broad IPv6 prefix to fail")
   }
   emptySet, err := empty.IPSet()
   if err != nil {
