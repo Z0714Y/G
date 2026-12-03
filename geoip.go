@@ -121,7 +121,7 @@ func run() error {
       result.ASN = databaseResult{Error: configErr.Error()}
       return
     }
-    result.ASN = asnBuild(config, forceUpdate)
+    result.ASN = asnBuild(config)
   }()
   wg.Wait()
 
@@ -771,7 +771,7 @@ func validateASNDatabase(path string) error {
 
 // --- ASN 数据构建与校验 ---
 // asnBuild 独立获取、校验并生成 ASN 数据库，不依赖 CN 数据库构建结果。
-func asnBuild(config map[string]any, forceUpdate bool) databaseResult {
+func asnBuild(config map[string]any) databaseResult {
   fail := func(err error) databaseResult { return databaseResult{Error:err.Error()} }
   inputs, ok := config["input"].([]any)
   if !ok {
@@ -825,11 +825,7 @@ func asnBuild(config map[string]any, forceUpdate bool) databaseResult {
     return fail(fmt.Errorf("ASN.mmdb: %w", err))
   }
   target := filepath.Join(output.OutputDir, output.OutputName)
-  if forceUpdate {
-    if err := rewriteASNBuildEpoch(source, target); err != nil {
-      return fail(fmt.Errorf("ASN metadata update: %w", err))
-    }
-  } else if err := copyFile(source, target); err != nil {
+  if err := copyFile(source, target); err != nil {
     return fail(err)
   }
   if err := validateASNDatabase(target); err != nil {
@@ -838,43 +834,6 @@ func asnBuild(config map[string]any, forceUpdate bool) databaseResult {
   hash, err := sha256File(target)
   if err != nil { return fail(err) }
   return databaseResult{Success:true, Path:target, SHA256:hash}
-}
-
-// rewriteASNBuildEpoch 更新 ASN 数据库的构建时间，并保留记录、元数据和原记录大小。
-func rewriteASNBuildEpoch(source, target string) error {
-  reader, err := maxminddb.Open(source)
-  if err != nil {
-    return err
-  }
-  recordSize := int(reader.Metadata.RecordSize)
-  if err := reader.Close(); err != nil {
-    return err
-  }
-  writer, err := mmdbwriter.Load(source, mmdbwriter.Options{
-    BuildEpoch: time.Now().Unix(),
-    RecordSize: recordSize,
-  })
-  if err != nil {
-    return err
-  }
-  if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-    return err
-  }
-  temp, err := os.CreateTemp(filepath.Dir(target), ".asn-mmdb-*")
-  if err != nil {
-    return err
-  }
-  tempPath := temp.Name()
-  defer os.Remove(tempPath)
-  _, writeErr := writer.WriteTo(temp)
-  closeErr := temp.Close()
-  if writeErr != nil {
-    return writeErr
-  }
-  if closeErr != nil {
-    return closeErr
-  }
-  return os.Rename(tempPath, target)
 }
 
 // --- MaxMind Country CSV 解压与文件检查 ---
