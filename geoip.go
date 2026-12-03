@@ -697,8 +697,7 @@ func countryRecord(country geoip2.CountryRecord) mmdbtype.Map {
     "names":maxMindNames(country.Names),
     "iso_code":mmdbtype.String(country.ISOCode),
     "geoname_id":mmdbtype.Uint32(uint32(country.GeoNameID)),
-    "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),
-  }
+    "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),  }
 }
 
 func representedCountryRecord(country geoip2.RepresentedCountry) mmdbtype.Map {
@@ -1258,9 +1257,15 @@ func publish(result buildResult, forceUpdate bool) error {
     successful[name] = data
   }
 
-  shouldCommit := changed["cn.mmdb"] || changed["asn.mmdb"]
+  commitDatabases := make(map[string][]byte, 2)
+  for name, data := range successful {
+    if forceUpdate || changed[name] {
+      commitDatabases[name] = data
+    }
+  }
+  shouldCommit := len(commitDatabases) > 0
   if shouldCommit {
-    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr)
+    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, commitDatabases)
     if err != nil {
       return err
     }
@@ -1397,8 +1402,7 @@ func nextReleaseTag(releases []githubRelease, now time.Time) string {
     if tagDate == date && tagDaily > daily {
       daily = tagDaily
     }
-  }
-  return fmt.Sprintf("%s.%d.%d", date, total+1, daily+1)
+  }  return fmt.Sprintf("%s.%d.%d", date, total+1, daily+1)
 }
 
 // releaseAssetsMatch 检查本次成功构建的数据库是否已存在于发行版。
