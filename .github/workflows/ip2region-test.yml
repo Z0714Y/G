@@ -342,7 +342,7 @@ jobs:
             mainlandOther := difference(difference(mainlandAdded, ipapiCN), mainlandUncovered)
             mainlandConfirmedCN := difference(difference(mainlandAdded, ipapiOther), mainlandUncovered)
 
-            fmt.Printf("ip2region 原始 CN 记录：IPv4=%d，IPv6=%d\n", raw4, raw6)
+            fmt.Printf("ip2region 原始 CN 记录：IPv4=%d（排除港澳台=%d），IPv6=%d（排除港澳台=%d）\n", raw4, excluded4, raw6, excluded6)
             fmt.Printf("当前 cn.mmdb CN 记录：%d\n", currentCount)
             fmt.Printf("ipapi.is 总记录：%d\n", ipapiCount)
             stats("ip2region CN（包含港澳台标签）", source)
