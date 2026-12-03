@@ -1,0 +1,171 @@
+name: ip2region 差异测试
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 初始化 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: 下载固定版本数据
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit="ac864b6e19012e68cbd45c7f6bdfb4a69898d78c"
+          mmdb="8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e"
+          mkdir -p testdata
+          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/${commit}/data/ipv4_source.txt" -o testdata/ipv4_source.txt
+          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/${commit}/data/ipv6_source.txt" -o testdata/ipv6_source.txt
+          curl -fL --retry 3 "https://raw.githubusercontent.com/Z0714Y/GeoIP/${mmdb}/cn.mmdb" -o testdata/cn.mmdb
+          sha256sum testdata/*
+
+      - name: 比较 CN 网段
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod init ip2region-audit
+          go get github.com/oschwald/maxminddb-golang/v2@v2.9.1
+          go get go4.org/netipx
+          cat > compare.go <<'EOF'
+          package main
+
+          import (
+            "bufio"
+            "fmt"
+            "math/big"
+            "net/netip"
+            "os"
+            "strings"
+
+            "github.com/oschwald/maxminddb-golang/v2"
+            "go4.org/netipx"
+          )
+
+          func loadSource(path string) (*netipx.IPSet, int, error) {
+            file, err := os.Open(path)
+            if err != nil {
+              return nil, 0, err
+            }
+            defer file.Close()
+
+            builder := new(netipx.IPSetBuilder)
+            scanner := bufio.NewScanner(file)
+            scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
+            lines, accepted := 0, 0
+
+            for scanner.Scan() {
+              lines++
+              fields := strings.Split(strings.TrimSpace(scanner.Text()), "|")
+              if len(fields) < 7 || !strings.EqualFold(strings.TrimSpace(fields[len(fields)-1]), "CN") {
+                continue
+              }
+              start, err1 := netip.ParseAddr(strings.TrimSpace(fields[0]))
+              end, err2 := netip.ParseAddr(strings.TrimSpace(fields[1]))
+              if err1 != nil || err2 != nil || start.Is4() != end.Is4() || start.Compare(end) > 0 {
+                return nil, accepted, fmt.Errorf("%s:%d: invalid IP range", path, lines)
+              }
+              builder.AddRange(netipx.IPRangeFrom(start, end))
+              accepted++
+            }
+            if err := scanner.Err(); err != nil {
+              return nil, accepted, err
+            }
+            if accepted == 0 {
+              return nil, 0, fmt.Errorf("%s: no CN ranges found", path)
+            }
+            set, err := builder.IPSet()
+            return set, accepted, err
+          }
+
+          func loadCurrent(path string) (*netipx.IPSet, int, error) {
+            db, err := maxminddb.Open(path)
+            if err != nil {
+              return nil, 0, err
+            }
+            defer db.Close()
+
+            builder := new(netipx.IPSetBuilder)
+            count := 0
+            for result := range db.Networks() {
+              var record struct {
+                Country struct {
+                  ISOCode string `maxminddb:"iso_code"`
+                } `maxminddb:"country"`
+              }
+              if err := result.Decode(&record); err != nil {
+                return nil, count, err
+              }
+              if strings.EqualFold(record.Country.ISOCode, "CN") {
+                builder.AddPrefix(result.Prefix())
+                count++
+              }
+            }
+            set, err := builder.IPSet()
+            return set, count, err
+          }
+
+          func stats(label string, set *netipx.IPSet) {
+            prefixes := set.Prefixes()
+            v4, v6 := 0, 0
+            total := new(big.Int)
+            for _, prefix := range prefixes {
+              if prefix.Addr().Is4() {
+                v4++
+              } else {
+                v6++
+              }
+              total.Add(total, new(big.Int).Lsh(big.NewInt(1), uint(prefix.Addr().BitLen()-prefix.Bits())))
+            }
+            fmt.Printf("%s: CIDR=%d, IPv4=%d, IPv6=%d, IP数量=%s\n", label, len(prefixes), v4, v6, total.String())
+          }
+
+          func main() {
+            source4, raw4, err := loadSource("testdata/ipv4_source.txt")
+            check(err)
+            source6, raw6, err := loadSource("testdata/ipv6_source.txt")
+            check(err)
+            current, currentCount, err := loadCurrent("testdata/cn.mmdb")
+            check(err)
+
+            sourceBuilder := new(netipx.IPSetBuilder)
+            sourceBuilder.AddSet(source4)
+            sourceBuilder.AddSet(source6)
+            source, err := sourceBuilder.IPSet()
+            check(err)
+
+            added := source.Difference(current)
+            missing := current.Difference(source)
+
+            fmt.Printf("ip2region 原始 CN 记录：IPv4=%d，IPv6=%d\n", raw4, raw6)
+            fmt.Printf("当前 cn.mmdb CN 记录：%d\n", currentCount)
+            stats("ip2region 合并后", source)
+            stats("新增（源有、当前没有）", added)
+            stats("当前独有（源没有）", missing)
+          }
+
+          func check(err error) {
+            if err != nil {
+              fmt.Fprintln(os.Stderr, err)
+              os.Exit(1)
+            }
+          }
+          EOF
+          go run compare.go | tee comparison.txt
+          {
+            echo "## ip2region 与当前 cn.mmdb 差异"
+            echo
+            echo '固定上游 Commit：`ac864b6e19012e68cbd45c7f6bdfb4a69898d78c`'
+            echo
+            echo '固定当前数据库 Commit：`8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e`'
+            echo
+            cat comparison.txt
+          } >> "$GITHUB_STEP_SUMMARY"
