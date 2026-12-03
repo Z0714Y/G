@@ -39,6 +39,61 @@
       "action": "add",
       "enabled": true,
       "args": {
+        "mark": "苍狼山庄v6",
+        "uri": "https://ispip.clang.cn/all_cn_ipv6.txt",
+        "onlyIPType": "ipv6"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
+        "mark": "USTC高一凡v4",
+        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt",
+        "onlyIPType": "ipv4"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
+        "mark": "USTC高一凡v6",
+        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt",
+        "onlyIPType": "ipv6"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
+        "mark": "mayaxcn-v4",
+        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute.txt",
+        "onlyIPType": "ipv4"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
+        "mark": "mayaxcn-v6",
+        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute_v6.txt",
+        "onlyIPType": "ipv6"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
         "mark": "纯真IP",
         "uri": "https://raw.githubusercontent.com/metowolf/iplist/master/data/special/china.txt",
         "onlyIPType": "ipv4"
@@ -68,39 +123,6 @@
       "database": "cn"
     },
     {
-      "type": "text",
-      "action": "add",
-      "enabled": true,
-      "args": {
-        "mark": "USTC高一凡v4",
-        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt",
-        "onlyIPType": "ipv4"
-      },
-      "database": "cn"
-    },
-    {
-      "type": "text",
-      "action": "add",
-      "enabled": true,
-      "args": {
-        "mark": "苍狼山庄v6",
-        "uri": "https://ispip.clang.cn/all_cn_ipv6.txt",
-        "onlyIPType": "ipv6"
-      },
-      "database": "cn"
-    },
-    {
-      "type": "text",
-      "action": "add",
-      "enabled": true,
-      "args": {
-        "mark": "USTC高一凡v6",
-        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt",
-        "onlyIPType": "ipv6"
-      },
-      "database": "cn"
-    },
-    {
       "type": "private",
       "action": "add",
       "enabled": true,
@@ -115,28 +137,6 @@
         "path": "./private/Maxmind/ASN.mmdb",
         "url": "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/ASN.mmdb"
       }
-    },
-    {
-      "type": "text",
-      "action": "add",
-      "enabled": true,
-      "args": {
-        "mark": "mayaxcn-v4",
-        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute.txt",
-        "onlyIPType": "ipv4"
-      },
-      "database": "cn"
-    },
-    {
-      "type": "text",
-      "action": "add",
-      "enabled": true,
-      "args": {
-        "mark": "mayaxcn-v6",
-        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute_v6.txt",
-        "onlyIPType": "ipv6"
-      },
-      "database": "cn"
     }
   ],
   "output": [
