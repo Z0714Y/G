@@ -1529,6 +1529,9 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
     if err != nil {
       return fmt.Errorf("backup existing %s asset: %w", name, err)
     }
+    if sha256Bytes(body) == expected {
+      return nil
+    }
     previous = asset
     previousData = body
     break
