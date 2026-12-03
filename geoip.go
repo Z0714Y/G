@@ -154,6 +154,45 @@ func readGeoIPConfig() (map[string]any, error) {
   if err := json.Unmarshal(data, &config); err != nil {
     return nil, err
   }
+  if config == nil {
+    return nil, errors.New("config.json: root must be an object")
+  }
+  inputs, ok := config["input"].([]any)
+  if !ok || len(inputs) == 0 {
+    return nil, errors.New("config.json: input must be a non-empty array")
+  }
+  for i, raw := range inputs {
+    entry, ok := raw.(map[string]any)
+    if !ok {
+      return nil, fmt.Errorf("config.json: input %d must be an object", i)
+    }
+    database, _ := entry["database"].(string)
+    inputType, _ := entry["type"].(string)
+    action, _ := entry["action"].(string)
+    if _, ok := entry["enabled"].(bool); !ok {
+      return nil, fmt.Errorf("config.json: input %d enabled must be a boolean", i)
+    }
+    valid := database == "cn" && (
+      inputType == "maxmindCountryMMDB" && action == "use" ||
+      inputType == "maxmindGeoLite2CountryCSV" && action == "add" ||
+      inputType == "text" && action == "add" ||
+      inputType == "private" && action == "add",
+    ) || database == "asn" && inputType == "maxmindMMDB" && action == "copy"
+    if !valid {
+      return nil, fmt.Errorf("config.json: input %d has an unsupported database, type, or action", i)
+    }
+    if inputType != "private" {
+      if _, ok := entry["args"].(map[string]any); !ok {
+        return nil, fmt.Errorf("config.json: input %d args must be an object", i)
+      }
+    }
+  }
+  if _, err := validateOutputConfig(config, "cn"); err != nil {
+    return nil, err
+  }
+  if _, err := validateOutputConfig(config, "asn"); err != nil {
+    return nil, err
+  }
   return config, nil
 }
 
@@ -330,7 +369,7 @@ func cnBuild(config map[string]any, forceUpdate bool) databaseResult {
     return fail(fmt.Errorf("CN range processing: %w", err))
   }
   out := filepath.Join(output.OutputDir, output.OutputName)
-  if err := buildCNDatabase(cnDB, out, bld, hasPriv, forceUpdate); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
+  if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
   if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
   hash, err := sha256File(out)
   if err != nil { return fail(err) }
@@ -562,14 +601,11 @@ var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
 
 // --- CN MMDB 写入与校验 ---
 // buildCNDatabase 将已完成 PRIVATE 排除处理的 CN 网段写入 MMDB，并追加 PRIVATE 分类。
-func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate, forceUpdate bool) error {
+func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
   source, err := maxminddb.Open(sourcePath)
   if err != nil { return err }
   defer source.Close()
   epoch := int64(source.Metadata.BuildEpoch)
-  if forceUpdate {
-    epoch = time.Now().Unix()
-  }
   record, err := findChinaRecord(source)
   if err != nil { return err }
 
@@ -1471,32 +1507,51 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
   return release, err == nil, nil
 }
 
-// uploadReleaseAsset 上传数据库文件，并校验 GitHub 返回的 SHA-256。
+// uploadReleaseAsset 更新附件；新文件验证成功前保留旧文件副本。
 func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) error {
-  expectedDigest := "sha256:" + sha256Bytes(data)
-  for _, existing := range release.Assets {
-    if existing.Name != name {
+  expected := sha256Bytes(data)
+  var previous *githubReleaseAsset
+  var previousData []byte
+  for i := range release.Assets {
+    asset := &release.Assets[i]
+    if asset.Name != name {
       continue
     }
-    if existing.Digest == expectedDigest {
+    if asset.Digest == "sha256:"+expected {
       return nil
     }
-    if existing.Digest == "" {
-      downloaded, err := downloadGitHubAsset(repo, existing.ID)
-      if err != nil {
-        return fmt.Errorf("verify existing %s asset: %w", name, err)
-      }
-      if sha256Bytes(downloaded) == sha256Bytes(data) {
-        return nil
-      }
-    }
-    if existing.ID <= 0 {
+    if asset.ID <= 0 {
       return fmt.Errorf("cannot replace existing %s asset without a valid ID", name)
     }
-    if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, existing.ID), nil); err != nil {
+    body, err := downloadGitHubAsset(repo, asset.ID)
+    if err != nil {
+      return fmt.Errorf("backup existing %s asset: %w", name, err)
+    }
+    previous = asset
+    previousData = body
+    break
+  }
+
+  if previous != nil {
+    if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, previous.ID), nil); err != nil {
       return fmt.Errorf("remove outdated %s asset: %w", name, err)
     }
   }
+  if err := uploadReleaseAssetData(release, repo, name, data); err != nil {
+    if previous == nil {
+      return err
+    }
+    if restoreErr := uploadReleaseAssetData(release, repo, name, previousData); restoreErr != nil {
+      return fmt.Errorf("upload %s failed: %v; restoring previous asset also failed: %w", name, err, restoreErr)
+    }
+    return fmt.Errorf("upload %s failed; previous asset restored: %w", name, err)
+  }
+  return nil
+}
+
+// uploadReleaseAssetData 上传单个附件并校验内容哈希。
+func uploadReleaseAssetData(release githubRelease, repo, name string, data []byte) error {
+  expectedDigest := "sha256:" + sha256Bytes(data)
   uploadURL := strings.Split(release.UploadURL, "{")[0]
   parsed, err := url.Parse(uploadURL)
   if err != nil {
@@ -1521,7 +1576,7 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
   req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
   uploadClient := *client
-  uploadClient.Timeout = 15 * time.Minute
+  uploadClient.Timeout = largeDownloadTimeout
   uploadClient.CheckRedirect = func(*http.Request, []*http.Request) error {
     return errors.New("unexpected redirect while uploading Release asset")
   }
@@ -1541,8 +1596,8 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
   if err := json.Unmarshal(response, &asset); err != nil {
     return fmt.Errorf("decode uploaded %s asset: %w", name, err)
   }
-  if asset.Name != name {
-    return fmt.Errorf("uploaded %s asset name mismatch", name)
+  if asset.Name != name || asset.ID <= 0 {
+    return fmt.Errorf("uploaded %s asset identity is invalid", name)
   }
   if asset.Digest != "" {
     if asset.Digest != expectedDigest {
