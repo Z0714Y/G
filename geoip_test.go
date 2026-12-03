@@ -78,7 +78,7 @@ func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
     builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
     builder.AddPrefix(netip.MustParsePrefix("1.1.1.0/24"))
 
-    if err := processCNPrefixes(builder, includePrivate); err != nil {
+    if err := processCNPrefixes(builder); err != nil {
       t.Fatal(err)
     }
     set, err := builder.IPSet()
