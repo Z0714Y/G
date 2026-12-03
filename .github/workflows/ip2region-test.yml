@@ -29,8 +29,8 @@ jobs:
           curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv4_source.txt" -o testdata/ipv4_source.txt
           curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv6_source.txt" -o testdata/ipv6_source.txt
           curl -fL --retry 3 "https://raw.githubusercontent.com/Z0714Y/GeoIP/\${mmdb}/cn.mmdb" -o testdata/cn.mmdb
-          curl -fL --retry 3 "https://download.db-ip.com/free/dbip-country-lite-2026-12.csv.gz" -o testdata/dbip.csv.gz
-          echo "5e117aaaf41be5df502c02ca224088d0  testdata/dbip.csv.gz" | md5sum -c -
+          curl -fL --retry 3 "https://download.db-ip.com/free/dbip-country-lite-2026-11.csv.gz" -o testdata/dbip.csv.gz
+          echo "93c945395f0bc2ceefea7dd55750417a  testdata/dbip.csv.gz" | md5sum -c -
           sha256sum testdata/*
 
       - name: 比较 CN 网段
@@ -238,7 +238,7 @@ jobs:
             echo
             echo "当前 cn.mmdb Commit：8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e"
             echo
-            echo "DB-IP Lite：2026-12，CC BY 4.0，仅用于交叉验证。"
+            echo "DB-IP Lite：2026-11，CC BY 4.0，仅用于交叉验证。"
             echo
             cat comparison.txt
           } >> "$GITHUB_STEP_SUMMARY"
