@@ -1534,49 +1534,17 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
   return release, created, nil
 }
 
-// uploadReleaseAsset 更新附件；新文件验证成功前保留旧文件副本。
+// uploadReleaseAsset 上传附件；新发行版不允许存在重复文件。
 func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) error {
-  expected := sha256Bytes(data)
-  var previous *githubReleaseAsset
-  var previousData []byte
-  for i := range release.Assets {
-    asset := &release.Assets[i]
-    if asset.Name != name {
-      continue
-    }
-    if asset.Digest == "sha256:"+expected {
-      return nil
-    }
-    if asset.ID <= 0 {
-      return fmt.Errorf("cannot replace existing %s asset without a valid ID", name)
-    }
-    body, err := downloadGitHubAsset(repo, asset.ID)
-    if err != nil {
-      return fmt.Errorf("backup existing %s asset: %w", name, err)
-    }
-    if sha256Bytes(body) == expected {
-      return nil
-    }
-    previous = asset
-    previousData = body
-    break
-  }
-
-  if previous != nil {
-    if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, previous.ID), nil); err != nil {
-      return fmt.Errorf("remove outdated %s asset: %w", name, err)
+  for _, asset := range release.Assets {
+    if asset.Name == name {
+      if asset.Digest == "sha256:"+sha256Bytes(data) {
+        return nil
+      }
+      return fmt.Errorf("new Release already contains an unexpected %s asset", name)
     }
   }
-  if err := uploadReleaseAssetData(release, repo, name, data); err != nil {
-    if previous == nil {
-      return err
-    }
-    if restoreErr := uploadReleaseAssetData(release, repo, name, previousData); restoreErr != nil {
-      return fmt.Errorf("upload %s failed: %v; restoring previous asset also failed: %w", name, err, restoreErr)
-    }
-    return fmt.Errorf("upload %s failed; previous asset restored: %w", name, err)
-  }
-  return nil
+  return uploadReleaseAssetData(release, repo, name, data)
 }
 
 // uploadReleaseAssetData 上传单个附件并校验内容哈希。
@@ -1684,7 +1652,7 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) {
   }
 }
 
-// publishRelease 按触发方式发布本次成功构建的数据库。
+// publishRelease 发布包含 CN 与 ASN 的完整数据库快照。
 func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, rebuilt map[string]bool) (string, error) {
   if len(databases) != 2 {
     return "failed", errors.New("Release snapshot must contain both databases")
@@ -1725,8 +1693,7 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
     }
   }
 
-  {
-    now := time.Now().In(time.FixedZone("CST", 8*60*60))
+  now := time.Now().In(time.FixedZone("CST", 8*60*60))
     tag = nextReleaseTag(releases, now)
     notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
@@ -1743,9 +1710,8 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
     if err != nil {
       return "failed", fmt.Errorf("create Release %s: %w", tag, err)
     }
-    if forceUpdate && !created {
-      return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
-    }
+  if forceUpdate && !created {
+    return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
   }
   uploadErrors := make([]string, 0, len(databases))
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
