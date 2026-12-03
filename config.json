@@ -94,6 +94,28 @@
       "action": "add",
       "enabled": true,
       "args": {
+        "mark": "IPverse GeoIP-v4",
+        "uri": "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/cn/cn-ipv4.txt",
+        "onlyIPType": "ipv4"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
+        "mark": "IPverse GeoIP-v6",
+        "uri": "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/cn/cn-ipv6.txt",
+        "onlyIPType": "ipv6"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
         "mark": "纯真IP",
         "uri": "https://raw.githubusercontent.com/metowolf/iplist/master/data/special/china.txt",
         "onlyIPType": "ipv4"
