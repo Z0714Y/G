@@ -970,10 +970,17 @@ func validateCountryMMDB(path string) error {
 
 // --- 私有 MaxMind 文件下载 ---
 // downloadPrivateFile 使用 TOKEN 下载私有文件，处理临时文件后再原子替换目标文件。
-func downloadPrivateFile(uri, path string, prepare func(string) error) error {
+func validatePrivateSourceURL(uri string) error {
   parsedURL, err := url.Parse(uri)
   if err != nil || parsedURL.Scheme != "https" || !strings.EqualFold(parsedURL.Host, "raw.githubusercontent.com") || parsedURL.User != nil {
     return errors.New("private source URL must use raw.githubusercontent.com over HTTPS")
+  }
+  return nil
+}
+
+func downloadPrivateFile(uri, path string, prepare func(string) error) error {
+  if err := validatePrivateSourceURL(uri); err != nil {
+    return err
   }
   token := os.Getenv("TOKEN")
   if token == "" {
