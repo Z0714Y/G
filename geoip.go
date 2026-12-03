@@ -1270,22 +1270,20 @@ func publish(result buildResult) error {
 }
 
 type githubReleaseAsset struct {
-  Name               string `json:"name"`
-  Digest             string `json:"digest"`
-  BrowserDownloadURL string `json:"browser_download_url"`
+  ID     int64  `json:"id"`
+  Name   string `json:"name"`
+  Digest string `json:"digest"`
 }
 
 type githubRelease struct {
-  ID          int64                `json:"id"`
-  TagName     string               `json:"tag_name"`
-  Name        string               `json:"name"`
-  Body        string               `json:"body"`
-  UploadURL   string               `json:"upload_url"`
-  PublishedAt string               `json:"published_at"`
-  CreatedAt   string               `json:"created_at"`
-  Draft       bool                 `json:"draft"`
-  Prerelease  bool                 `json:"prerelease"`
-  Assets      []githubReleaseAsset `json:"assets"`
+  ID         int64                `json:"id"`
+  TagName    string               `json:"tag_name"`
+  Name       string               `json:"name"`
+  Body       string               `json:"body"`
+  UploadURL  string               `json:"upload_url"`
+  Draft      bool                 `json:"draft"`
+  Prerelease bool                 `json:"prerelease"`
+  Assets     []githubReleaseAsset `json:"assets"`
 }
 
 // listGitHubReleases 获取全部发行版，避免历史编号超过单页限制后重复计数。
@@ -1360,7 +1358,7 @@ func nextReleaseTag(releases []githubRelease, now time.Time) string {
 }
 
 // releaseAssetsMatch 检查最新发行版是否已经包含完全相同的两份数据库。
-func releaseAssetsMatch(release githubRelease, databases map[string][]byte) (bool, error) {
+func releaseAssetsMatch(repo string, release githubRelease, databases map[string][]byte) (bool, error) {
   assets := make(map[string]githubReleaseAsset, len(release.Assets))
   for _, asset := range release.Assets {
     assets[asset.Name] = asset
@@ -1381,21 +1379,46 @@ func releaseAssetsMatch(release githubRelease, databases map[string][]byte) (boo
       }
       continue
     }
-    if asset.BrowserDownloadURL == "" {
-      return false, fmt.Errorf("Release asset %s has neither digest nor download URL", name)
-    }
-    downloaded, status, err := fetchHTTP(asset.BrowserDownloadURL, "", nil, maxDatabaseBytes)
+    downloaded, err := downloadGitHubAsset(repo, asset.ID)
     if err != nil {
       return false, fmt.Errorf("verify previous Release asset %s: %w", name, err)
-    }
-    if status != http.StatusOK {
-      return false, fmt.Errorf("verify previous Release asset %s: HTTP %d", name, status)
     }
     if sha256Bytes(downloaded) != sha256Bytes(data) {
       return false, nil
     }
   }
   return true, nil
+}
+
+// downloadGitHubAsset 通过带鉴权的 API 下载附件，支持私有仓库及 GitHub 安全重定向。
+func downloadGitHubAsset(repo string, assetID int64) ([]byte, error) {
+  if assetID <= 0 {
+    return nil, errors.New("Release asset has no valid ID")
+  }
+  req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", repo, assetID), nil)
+  if err != nil {
+    return nil, err
+  }
+  req.Header.Set("Accept", "application/octet-stream")
+  req.Header.Set("Authorization", "Bearer "+os.Getenv("GH_TOKEN"))
+  req.Header.Set("User-Agent", "GeoIP/1.0")
+  req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+  resp, err := client.Do(req)
+  if err != nil {
+    return nil, err
+  }
+  defer resp.Body.Close()
+  if resp.StatusCode != http.StatusOK {
+    return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+  }
+  data, err := io.ReadAll(io.LimitReader(resp.Body, maxDatabaseBytes+1))
+  if err != nil {
+    return nil, err
+  }
+  if int64(len(data)) > maxDatabaseBytes {
+    return nil, errors.New("Release asset exceeds database size limit")
+  }
+  return data, nil
 }
 
 // createGitHubRelease 创建正式发行版，并将标签固定到 main 当前提交。
@@ -1414,14 +1437,21 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
     if lookupErr != nil {
       return githubRelease{}, err
     }
+    var existing githubRelease
+    if decodeErr := json.Unmarshal(recovered, &existing); decodeErr != nil {
+      return githubRelease{}, decodeErr
+    }
+    if existing.TagName != tag || existing.Name != tag || existing.Body != notes || existing.Draft || existing.Prerelease {
+      return githubRelease{}, fmt.Errorf("Release tag %s exists but does not match this publication", tag)
+    }
     output = recovered
   }
   var release githubRelease
   if err := json.Unmarshal(output, &release); err != nil {
     return githubRelease{}, err
   }
-  if release.TagName != tag {
-    return githubRelease{}, errors.New("GitHub returned a different Release tag")
+  if release.TagName != tag || release.Name != tag || release.Body != notes || release.Draft || release.Prerelease {
+    return githubRelease{}, errors.New("GitHub returned a Release that does not match this publication")
   }
   if release.ID == 0 || release.UploadURL == "" {
     return githubRelease{}, errors.New("GitHub returned an incomplete Release response")
@@ -1485,14 +1515,11 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
     }
     return nil
   }
-  if asset.BrowserDownloadURL == "" {
-    return fmt.Errorf("uploaded %s asset has no digest or download URL", name)
-  }
-  downloaded, status, err := fetchHTTP(asset.BrowserDownloadURL, "", nil, maxDatabaseBytes)
+  downloaded, err := downloadGitHubAsset(repo, asset.ID)
   if err != nil {
     return fmt.Errorf("verify uploaded %s asset: %w", name, err)
   }
-  if status != http.StatusOK || sha256Bytes(downloaded) != sha256Bytes(data) {
+  if sha256Bytes(downloaded) != sha256Bytes(data) {
     return fmt.Errorf("uploaded %s asset integrity check failed", name)
   }
   return nil
@@ -1531,12 +1558,12 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
     if item.Draft || item.Prerelease {
       continue
     }
-    if latest == nil || item.PublishedAt > latest.PublishedAt {
+    if latest == nil {
       latest = item
     }
   }
   if latest != nil {
-    same, err := releaseAssetsMatch(*latest, databases)
+    same, err := releaseAssetsMatch(repo, *latest, databases)
     if err != nil {
       return "failed", err
     }
@@ -1604,7 +1631,7 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
     resp, err := client.Do(req)
     if err != nil {
       lastErr = err
-      if attempt < maxHTTPAttempts {
+      if method != http.MethodPost && attempt < maxHTTPAttempts {
         time.Sleep(time.Duration(attempt*2) * time.Second)
         continue
       }
@@ -1625,7 +1652,7 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
     if len(data) > maxAPIResponseBytes {
       return nil, errors.New("GitHub API response exceeds 4 MiB")
     }
-    if retryableHTTPStatus(resp.StatusCode) && attempt < maxHTTPAttempts {
+    if method != http.MethodPost && retryableHTTPStatus(resp.StatusCode) && attempt < maxHTTPAttempts {
       lastErr = fmt.Errorf("GitHub API %s %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(data)))
       time.Sleep(httpRetryDelay(resp, attempt))
       continue
