@@ -1694,9 +1694,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
     if !ok {
       return "failed", fmt.Errorf("Release snapshot is missing %s", name)
     }
-    if name != "cn.mmdb" && name != "asn.mmdb" {
-      return "failed", fmt.Errorf("unexpected database: %s", name)
-    }
     if int64(len(data)) == 0 || int64(len(data)) > maxDatabaseBytes {
       return "failed", fmt.Errorf("%s has an invalid size", name)
     }
@@ -1715,7 +1712,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
     }
   }
 
-  var release githubRelease
   tag := ""
   created := false
   if !forceUpdate && latest != nil {
@@ -1728,7 +1724,7 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
     }
   }
 
-  if release.ID == 0 {
+  {
     now := time.Now().In(time.FixedZone("CST", 8*60*60))
     tag = nextReleaseTag(releases, now)
     notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
