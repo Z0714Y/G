@@ -134,3 +134,40 @@ func TestValidatePrivateSourceURL(t *testing.T) {
     }
   }
 }
+
+func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
+  set, err := reservedIPSet()
+  if err != nil {
+    t.Fatal(err)
+  }
+  for _, address := range []string{
+    "192.0.0.9",
+    "192.0.0.10",
+    "192.31.196.1",
+    "192.52.193.1",
+    "64:ff9b::1",
+    "2001::1",
+    "2001:1::1",
+    "2001:3::1",
+    "2001:4:112::1",
+    "2001:20::1",
+    "2001:30::1",
+    "2620:4f:8000::1",
+  } {
+    if set.Contains(netip.MustParseAddr(address)) {
+      t.Errorf("globally reachable exception %s was classified as PRIVATE", address)
+    }
+  }
+  for _, address := range []string{
+    "10.0.0.1",
+    "192.0.0.8",
+    "2001:2::1",
+    "2001:db8::1",
+    "64:ff9b:1::1",
+    "3fff::1",
+  } {
+    if !set.Contains(netip.MustParseAddr(address)) {
+      t.Errorf("special-purpose address %s was not classified as PRIVATE", address)
+    }
+  }
+}
