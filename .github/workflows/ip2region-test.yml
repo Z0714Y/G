@@ -2,6 +2,9 @@ name: ip2region 差异测试
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/ip2region-test.yml
 
 permissions:
   contents: read
