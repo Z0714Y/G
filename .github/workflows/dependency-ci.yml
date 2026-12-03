@@ -33,9 +33,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Download and verify dependencies
+      - name: Validate and verify dependencies
         run: |
           go mod download
+          go mod tidy -diff
           go mod verify
 
       - name: Test Go packages
