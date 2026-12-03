@@ -173,6 +173,7 @@ func TestReservedIPSetExcludesGlobalAndAliasedExceptions(t *testing.T) {
     "2001:2::1",
     "2001:db8::1",
     "64:ff9b:1::1",
+    "100:0:0:1::1",
     "3fff::1",
   } {
     if !set.Contains(netip.MustParseAddr(address)) {
