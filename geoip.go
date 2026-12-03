@@ -1253,9 +1253,9 @@ func publish(result buildResult) error {
       } else {
         fmt.Fprintln(file, "- jsDelivr purge: success")
       }
-      fmt.Fprintf(file, "- GitHub Release: %s\\n", releaseStatus)
+      fmt.Fprintf(file, "- GitHub Release: %s\n", releaseStatus)
       if releaseErr != nil {
-        fmt.Fprintf(file, "  - Error: %s\\n", releaseErr)
+        fmt.Fprintf(file, "  - Error: %s\n", releaseErr)
       }
       file.Close()
     }
@@ -1342,6 +1342,9 @@ func nextReleaseTag(releases []githubRelease, now time.Time) string {
   date := now.Format("2006.01.02")
   total, daily := 0, 0
   for _, release := range releases {
+    if release.Draft || release.Prerelease {
+      continue
+    }
     tagDate, tagTotal, tagDaily, ok := releaseTagNumbers(release.TagName)
     if !ok {
       continue
@@ -1407,11 +1410,18 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
   }
   output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/releases", payload)
   if err != nil {
-    return githubRelease{}, err
+    recovered, lookupErr := githubAPIRequest(http.MethodGet, "repos/"+repo+"/releases/tags/"+url.PathEscape(tag), nil)
+    if lookupErr != nil {
+      return githubRelease{}, err
+    }
+    output = recovered
   }
   var release githubRelease
   if err := json.Unmarshal(output, &release); err != nil {
     return githubRelease{}, err
+  }
+  if release.TagName != tag {
+    return githubRelease{}, errors.New("GitHub returned a different Release tag")
   }
   if release.ID == 0 || release.UploadURL == "" {
     return githubRelease{}, errors.New("GitHub returned an incomplete Release response")
@@ -1467,7 +1477,23 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
     return fmt.Errorf("decode uploaded %s asset: %w", name, err)
   }
   expectedDigest := "sha256:" + sha256Bytes(data)
-  if asset.Name != name || asset.Digest != expectedDigest {
+  if asset.Name != name {
+    return fmt.Errorf("uploaded %s asset name mismatch", name)
+  }
+  if asset.Digest != "" {
+    if asset.Digest != expectedDigest {
+      return fmt.Errorf("uploaded %s asset integrity check failed", name)
+    }
+    return nil
+  }
+  if asset.BrowserDownloadURL == "" {
+    return fmt.Errorf("uploaded %s asset has no digest or download URL", name)
+  }
+  downloaded, status, err := fetchHTTP(asset.BrowserDownloadURL, "", nil, maxDatabaseBytes)
+  if err != nil {
+    return fmt.Errorf("verify uploaded %s asset: %w", name, err)
+  }
+  if status != http.StatusOK || sha256Bytes(downloaded) != sha256Bytes(data) {
     return fmt.Errorf("uploaded %s asset integrity check failed", name)
   }
   return nil
@@ -1476,12 +1502,12 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
 // deleteGitHubRelease 清理上传失败的发行版及其标签。
 func deleteGitHubRelease(repo string, release githubRelease, tag string) {
   if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil); err != nil {
-    fmt.Fprintf(os.Stderr, "Release cleanup failed: %v\\n", err)
+    fmt.Fprintf(os.Stderr, "Release cleanup failed: %v\n", err)
     return
   }
   endpoint := "repos/" + repo + "/git/refs/tags/" + url.PathEscape(tag)
   if _, err := githubAPIRequest(http.MethodDelete, endpoint, nil); err != nil {
-    fmt.Fprintf(os.Stderr, "Release tag cleanup failed: %v\\n", err)
+    fmt.Fprintf(os.Stderr, "Release tag cleanup failed: %v\n", err)
   }
 }
 
@@ -1518,7 +1544,7 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
   now := time.Now().In(time.FixedZone("CST", 8*60*60))
   tag := nextReleaseTag(releases, now)
   notes := fmt.Sprintf(
-    "Build time: %s\\ncn.mmdb SHA-256: %s\\nasn.mmdb SHA-256: %s",
+    "Build time: %s\ncn.mmdb SHA-256: %s\nasn.mmdb SHA-256: %s",
     now.Format("2006-01-02 15:04:05 CST"),
     sha256Bytes(databases["cn.mmdb"]),
     sha256Bytes(databases["asn.mmdb"]),
