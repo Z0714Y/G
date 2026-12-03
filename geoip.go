@@ -1363,25 +1363,21 @@ func publish(result buildResult, forceUpdate bool) error {
     }
   }
   shouldCommit := len(commitDatabases) > 0
-  resetBranch := forceUpdate && len(commitDatabases) == 2
-  if forceUpdate && !resetBranch {
+  forceSnapshot := forceUpdate && len(commitDatabases) == 2
+  if forceUpdate && !forceSnapshot {
     return errors.New("force update requires a complete CN and ASN snapshot; mmdb branch was not changed")
   }
   if shouldCommit {
-    parentSHA, parentExists := branchSHA, branchExists
-    if resetBranch {
-      parentSHA, parentExists = "", false
-    }
-    commitSHA, err := createDatabaseCommit(repo, parentSHA, parentExists, commitDatabases)
+    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, commitDatabases)
     if err != nil {
       return err
     }
-    if err := pushDatabaseBranch(repo, branchExists, commitSHA, resetBranch); err != nil {
+    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil {
       return err
     }
   }
 
-  if resetBranch {
+  if forceSnapshot {
     shouldPublish["cn.mmdb"] = true
     shouldPublish["asn.mmdb"] = true
   }
@@ -2042,9 +2038,9 @@ func createDatabaseCommit(repo, parent string, branchExists bool, databases map[
   return commit.SHA, nil
 }
 
-func pushDatabaseBranch(repo string, exists bool, newSHA string, force bool) error {
+func pushDatabaseBranch(repo string, exists bool, newSHA string) error {
   if exists {
-    payload := map[string]any{"sha": newSHA, "force": force}
+    payload := map[string]string{"sha": newSHA}
     _, err := githubAPIRequest(http.MethodPatch, "repos/"+repo+"/git/refs/heads/mmdb", payload)
     return err
   }
