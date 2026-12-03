@@ -297,8 +297,7 @@ func cnBuild(config map[string]any) databaseResult {
     if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
       return fail(fmt.Errorf("Country.mmdb download: %w", err))
     }
-  } else if err := validateCountryMMDB(cnDB); err != nil {
-    return fail(fmt.Errorf("Country.mmdb: %w", err))
+  } else if err := validateCountryMMDB(cnDB); err != nil {    return fail(fmt.Errorf("Country.mmdb: %w", err))
   }
   if hasCSV {
     var csvErr error
@@ -597,8 +596,7 @@ var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
     if err != nil {
       return nil, err
     }
-    bld.AddPrefix(pfx)
-  }
+    bld.AddPrefix(pfx)  }
   return bld.IPSet()
 })
 
@@ -897,8 +895,7 @@ func extractCSVArchive(archivePath string, paths [3]string) error {
       return fmt.Errorf("invalid extraction path for %s", name)
     }
     if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-      return err
-    }
+      return err    }
   }
 
   var totalSize uint64
@@ -1197,8 +1194,7 @@ func writeJobSummary(result buildResult) {
   } {
     status := "failed"
     if item.data.Success {
-      status = "success"
-    } else if item.data.Disabled {
+      status = "success"    } else if item.data.Disabled {
       status = "disabled"
     }
     fmt.Fprintf(file, "- %s: %s", item.name, status)
@@ -1264,22 +1260,43 @@ func publish(result buildResult, forceUpdate bool) error {
   }
 
   commitDatabases := make(map[string][]byte, 2)
-  for name, data := range successful {
-    if forceUpdate || changed[name] {
+  if forceUpdate {
+    for name, data := range oldDatabases {
       commitDatabases[name] = data
+    }
+    for name, data := range successful {
+      commitDatabases[name] = data
+    }
+  } else {
+    for name, data := range successful {
+      if changed[name] {
+        commitDatabases[name] = data
+      }
     }
   }
   shouldCommit := len(commitDatabases) > 0
+  resetBranch := forceUpdate && len(commitDatabases) == 2
+  if forceUpdate && !resetBranch {
+    return errors.New("force update requires a complete CN and ASN snapshot; mmdb branch was not changed")
+  }
   if shouldCommit {
-    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, commitDatabases)
+    parentSHA, parentExists := branchSHA, branchExists
+    if resetBranch {
+      parentSHA, parentExists = "", false
+    }
+    commitSHA, err := createDatabaseCommit(repo, parentSHA, parentExists, commitDatabases)
     if err != nil {
       return err
     }
-    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil {
+    if err := pushDatabaseBranch(repo, branchExists, commitSHA, resetBranch); err != nil {
       return err
     }
   }
 
+  if resetBranch {
+    shouldPublish["cn.mmdb"] = true
+    shouldPublish["asn.mmdb"] = true
+  }
   cdnFailed := false
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     if !shouldPublish[name] {
@@ -1497,8 +1514,7 @@ func downloadGitHubAsset(repo string, assetID int64) ([]byte, error) {
 // createGitHubRelease 创建正式发行版，并将标签固定到 main 当前提交。
 func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
   payload := map[string]any{
-    "tag_name": tag,
-    "name": tag,
+    "tag_name": tag,    "name": tag,
     "body": notes,
     "target_commitish": "main",
     "draft": false,
@@ -1797,8 +1813,7 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
   return nil, fmt.Errorf("GitHub API %s %s failed after %d attempts: %w", method, endpoint, maxHTTPAttempts, lastErr)
 }
 
-// --- mmdb 分支读取与数据库文件获取 ---
-func branchSHA(repo string) (string, bool, error) {
+// --- mmdb 分支读取与数据库文件获取 ---func branchSHA(repo string) (string, bool, error) {
   output, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/ref/heads/mmdb", nil)
   if err != nil {
     if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "Not Found") {
@@ -1938,9 +1953,9 @@ func createDatabaseCommit(repo, parent string, branchExists bool, databases map[
   return commit.SHA, nil
 }
 
-func pushDatabaseBranch(repo string, exists bool, newSHA string) error {
+func pushDatabaseBranch(repo string, exists bool, newSHA string, force bool) error {
   if exists {
-    payload := map[string]any{"sha": newSHA, "force": false}
+    payload := map[string]any{"sha": newSHA, "force": force}
     _, err := githubAPIRequest(http.MethodPatch, "repos/"+repo+"/git/refs/heads/mmdb", payload)
     return err
   }
