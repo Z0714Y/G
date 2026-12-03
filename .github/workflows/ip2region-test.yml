@@ -29,8 +29,9 @@ jobs:
           curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv4_source.txt" -o testdata/ipv4_source.txt
           curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv6_source.txt" -o testdata/ipv6_source.txt
           curl -fL --retry 3 "https://raw.githubusercontent.com/Z0714Y/GeoIP/\${mmdb}/cn.mmdb" -o testdata/cn.mmdb
-          curl -fL --retry 3 "https://download.db-ip.com/free/dbip-country-lite-2026-11.csv.gz" -o testdata/dbip.csv.gz
-          echo "93c945395f0bc2ceefea7dd55750417a  testdata/dbip.csv.gz" | md5sum -c -
+          ipapi="d722911f6d8b5c2bb63f31975f919af47ecde1b2"
+          curl -fL --retry 3 "https://raw.githubusercontent.com/ipapi-is/ipapi/${ipapi}/databases/geolocationDatabaseIPv4.csv.zip" -o testdata/ipapi-v4.zip
+          curl -fL --retry 3 "https://raw.githubusercontent.com/ipapi-is/ipapi/${ipapi}/databases/geolocationDatabaseIPv6.csv.zip" -o testdata/ipapi-v6.zip
           sha256sum testdata/*
 
       - name: 比较 CN 网段
@@ -45,7 +46,7 @@ jobs:
 
           import (
             "bufio"
-            "compress/gzip"
+            "archive/zip"
             "encoding/csv"
             "fmt"
             "io"
@@ -119,43 +120,80 @@ jobs:
             return set, count, err
           }
 
-          func loadDBIP(path string) (*netipx.IPSet, *netipx.IPSet, int, error) {
-            file, err := os.Open(path)
-            if err != nil {
-              return nil, nil, 0, err
-            }
-            defer file.Close()
-            zipped, err := gzip.NewReader(file)
-            if err != nil {
-              return nil, nil, 0, err
-            }
-            defer zipped.Close()
-
-            reader := csv.NewReader(zipped)
+          func loadIPAPI(paths ...string) (*netipx.IPSet, *netipx.IPSet, int, error) {
             all, cn := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
             count := 0
-            for {
-              row, err := reader.Read()
-              if err == io.EOF {
-                break
-              }
+            for _, path := range paths {
+              file, err := os.Open(path)
               if err != nil {
                 return nil, nil, count, err
               }
-              if len(row) != 3 {
-                return nil, nil, count, fmt.Errorf("DB-IP row %d: invalid column count", count+1)
+              info, err := file.Stat()
+              if err != nil {
+                file.Close()
+                return nil, nil, count, err
               }
-              start, err1 := netip.ParseAddr(strings.TrimSpace(row[0]))
-              end, err2 := netip.ParseAddr(strings.TrimSpace(row[1]))
-              if err1 != nil || err2 != nil || start.Is4() != end.Is4() || start.Compare(end) > 0 {
-                return nil, nil, count, fmt.Errorf("DB-IP row %d: invalid IP range", count+1)
+              archive, err := zip.NewReader(file, info.Size())
+              if err != nil {
+                file.Close()
+                return nil, nil, count, err
               }
-              ipRange := netipx.IPRangeFrom(start, end)
-              all.AddRange(ipRange)
-              if strings.EqualFold(strings.TrimSpace(row[2]), "CN") {
-                cn.AddRange(ipRange)
+              found := false
+              for _, entry := range archive.File {
+                if !strings.HasSuffix(entry.Name, ".csv") {
+                  continue
+                }
+                found = true
+                input, err := entry.Open()
+                if err != nil {
+                  file.Close()
+                  return nil, nil, count, err
+                }
+                reader := csv.NewReader(input)
+                first := true
+                for {
+                  row, err := reader.Read()
+                  if err == io.EOF {
+                    break
+                  }
+                  if err != nil {
+                    input.Close()
+                    file.Close()
+                    return nil, nil, count, err
+                  }
+                  if first && len(row) > 0 && row[0] == "ip_version" {
+                    first = false
+                    continue
+                  }
+                  first = false
+                  if len(row) < 5 {
+                    input.Close()
+                    file.Close()
+                    return nil, nil, count, fmt.Errorf("%s: invalid CSV row", path)
+                  }
+                  start, err1 := netip.ParseAddr(strings.TrimSpace(row[1]))
+                  end, err2 := netip.ParseAddr(strings.TrimSpace(row[2]))
+                  if err1 != nil || err2 != nil || start.Is4() != end.Is4() || start.Compare(end) > 0 {
+                    input.Close()
+                    file.Close()
+                    return nil, nil, count, fmt.Errorf("%s: invalid IP range", path)
+                  }
+                  ipRange := netipx.IPRangeFrom(start, end)
+                  all.AddRange(ipRange)
+                  if strings.EqualFold(strings.TrimSpace(row[4]), "CN") {
+                    cn.AddRange(ipRange)
+                  }
+                  count++
+                }
+                if err := input.Close(); err != nil {
+                  file.Close()
+                  return nil, nil, count, err
+                }
               }
-              count++
+              file.Close()
+              if !found {
+                return nil, nil, count, fmt.Errorf("%s: no CSV file found", path)
+              }
             }
             allSet, err := all.IPSet()
             if err != nil {
@@ -196,7 +234,7 @@ jobs:
             check(err)
             current, currentCount, err := loadCurrent("testdata/cn.mmdb")
             check(err)
-            dbipAll, dbipCN, dbipCount, err := loadDBIP("testdata/dbip.csv.gz")
+            ipapiAll, ipapiCN, ipapiCount, err := loadIPAPI("testdata/ipapi-v4.zip", "testdata/ipapi-v6.zip")
             check(err)
 
             sourceBuilder := new(netipx.IPSetBuilder)
@@ -207,20 +245,20 @@ jobs:
 
             added := difference(source, current)
             missing := difference(current, source)
-            dbipOther := difference(dbipAll, dbipCN)
-            addedUncovered := difference(added, dbipAll)
-            addedOther := difference(difference(added, dbipCN), addedUncovered)
-            addedConfirmedCN := difference(difference(added, dbipOther), addedUncovered)
+            ipapiOther := difference(ipapiAll, ipapiCN)
+            addedUncovered := difference(added, ipapiAll)
+            addedOther := difference(difference(added, ipapiCN), addedUncovered)
+            addedConfirmedCN := difference(difference(added, ipapiOther), addedUncovered)
 
             fmt.Printf("ip2region 原始 CN 记录：IPv4=%d，IPv6=%d\n", raw4, raw6)
             fmt.Printf("当前 cn.mmdb CN 记录：%d\n", currentCount)
-            fmt.Printf("DB-IP Lite 总记录：%d\n", dbipCount)
+            fmt.Printf("ipapi.is 总记录：%d\n", ipapiCount)
             stats("ip2region 合并后", source)
             stats("新增（源有、当前没有）", added)
             stats("当前独有（源没有）", missing)
-            stats("新增中 DB-IP 明确标为 CN", addedConfirmedCN)
-            stats("新增中 DB-IP 明确标为非 CN", addedOther)
-            stats("新增中 DB-IP 未覆盖", addedUncovered)
+            stats("新增中 ipapi.is 明确标为 CN", addedConfirmedCN)
+            stats("新增中 ipapi.is 明确标为非 CN", addedOther)
+            stats("新增中 ipapi.is 未覆盖", addedUncovered)
           }
 
           func check(err error) {
@@ -232,13 +270,13 @@ jobs:
           EOF
           go run compare.go | tee comparison.txt
           {
-            echo "## ip2region 与当前 cn.mmdb 差异及 DB-IP 交叉验证"
+            echo "## ip2region 与当前 cn.mmdb 差异及 ipapi.is 交叉验证"
             echo
             echo "ip2region Commit：ac864b6e19012e68cbd45c7f6bdfb4a69898d78c"
             echo
             echo "当前 cn.mmdb Commit：8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e"
             echo
-            echo "DB-IP Lite：2026-11，CC BY 4.0，仅用于交叉验证。"
+            echo "ipapi.is：固定 Git Commit d722911f，免费数据 CC BY-SA 4.0，仅用于交叉验证。"
             echo
             cat comparison.txt
           } >> "$GITHUB_STEP_SUMMARY"
