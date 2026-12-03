@@ -840,9 +840,20 @@ func asnBuild(config map[string]any, forceUpdate bool) databaseResult {
   return databaseResult{Success:true, Path:target, SHA256:hash}
 }
 
-// rewriteASNBuildEpoch 仅更新 ASN 数据库的构建时间，并保留原始记录与元数据。
+// rewriteASNBuildEpoch 更新 ASN 数据库的构建时间，并保留记录、元数据和原记录大小。
 func rewriteASNBuildEpoch(source, target string) error {
-  writer, err := mmdbwriter.Load(source, mmdbwriter.Options{BuildEpoch: time.Now().Unix()})
+  reader, err := maxminddb.Open(source)
+  if err != nil {
+    return err
+  }
+  recordSize := int(reader.Metadata.RecordSize)
+  if err := reader.Close(); err != nil {
+    return err
+  }
+  writer, err := mmdbwriter.Load(source, mmdbwriter.Options{
+    BuildEpoch: time.Now().Unix(),
+    RecordSize: recordSize,
+  })
   if err != nil {
     return err
   }
