@@ -115,6 +115,28 @@
         "path": "./private/Maxmind/ASN.mmdb",
         "url": "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/ASN.mmdb"
       }
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
+        "mark": "mayaxcn-v4",
+        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute.txt",
+        "onlyIPType": "ipv4"
+      },
+      "database": "cn"
+    },
+    {
+      "type": "text",
+      "action": "add",
+      "enabled": true,
+      "args": {
+        "mark": "mayaxcn-v6",
+        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute_v6.txt",
+        "onlyIPType": "ipv6"
+      },
+      "database": "cn"
     }
   ],
   "output": [
