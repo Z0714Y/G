@@ -1712,6 +1712,7 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
     }
   }
 
+  var release githubRelease
   tag := ""
   created := false
   if !forceUpdate && latest != nil {
