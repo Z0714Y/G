@@ -146,7 +146,6 @@ func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
     "192.31.196.1",
     "192.52.193.1",
     "64:ff9b::1",
-    "2001::1",
     "2001:1::1",
     "2001:3::1",
     "2001:4:112::1",
@@ -161,6 +160,7 @@ func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
   for _, address := range []string{
     "10.0.0.1",
     "192.0.0.8",
+    "2001::1",
     "2001:2::1",
     "2001:db8::1",
     "64:ff9b:1::1",
