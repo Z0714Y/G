@@ -172,12 +172,16 @@ func readGeoIPConfig() (map[string]any, error) {
     if _, ok := entry["enabled"].(bool); !ok {
       return nil, fmt.Errorf("config.json: input %d enabled must be a boolean", i)
     }
-    valid := database == "cn" && (
-      inputType == "maxmindCountryMMDB" && action == "use" ||
-      inputType == "maxmindGeoLite2CountryCSV" && action == "add" ||
-      inputType == "text" && action == "add" ||
-      inputType == "private" && action == "add"
-    ) || database == "asn" && inputType == "maxmindMMDB" && action == "copy"
+    valid := false
+    switch database {
+    case "cn":
+      valid = inputType == "maxmindCountryMMDB" && action == "use" ||
+        inputType == "maxmindGeoLite2CountryCSV" && action == "add" ||
+        inputType == "text" && action == "add" ||
+        inputType == "private" && action == "add"
+    case "asn":
+      valid = inputType == "maxmindMMDB" && action == "copy"
+    }
     if !valid {
       return nil, fmt.Errorf("config.json: input %d has an unsupported database, type, or action", i)
     }
