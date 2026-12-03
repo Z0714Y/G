@@ -14,7 +14,7 @@ jobs:
       - name: 初始化 Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
 
       - name: 下载固定版本数据
         shell: bash
@@ -142,8 +142,17 @@ jobs:
             source, err := sourceBuilder.IPSet()
             check(err)
 
-            added := source.Difference(current)
-            missing := current.Difference(source)
+            addedBuilder := new(netipx.IPSetBuilder)
+            addedBuilder.AddSet(source)
+            addedBuilder.RemoveSet(current)
+            added, err := addedBuilder.IPSet()
+            check(err)
+
+            missingBuilder := new(netipx.IPSetBuilder)
+            missingBuilder.AddSet(current)
+            missingBuilder.RemoveSet(source)
+            missing, err := missingBuilder.IPSet()
+            check(err)
 
             fmt.Printf("ip2region 原始 CN 记录：IPv4=%d，IPv6=%d\n", raw4, raw6)
             fmt.Printf("当前 cn.mmdb CN 记录：%d\n", currentCount)
