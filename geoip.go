@@ -128,6 +128,12 @@ func run() error {
   }()
   wg.Wait()
 
+  if result.CN.Error != "" {
+    fmt.Fprintf(os.Stderr, "CN build failed: %s\n", result.CN.Error)
+  }
+  if result.ASN.Error != "" {
+    fmt.Fprintf(os.Stderr, "ASN build failed: %s\n", result.ASN.Error)
+  }
   writeJobSummary(result)
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
 
