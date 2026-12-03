@@ -630,19 +630,36 @@ var reservedIPSet = sync.OnceValues(func() (*netipx.IPSet, error) {
     }
     exceptions.AddPrefix(pfx)
   }
-  for _, value := range writerAliasedCIDRs {
-    pfx, err := netip.ParsePrefix(value)
-    if err != nil {
-      return nil, err
-    }
-    exceptions.AddPrefix(pfx)
-  }
   exceptionSet, err := exceptions.IPSet()
   if err != nil {
     return nil, err
   }
   bld.RemoveSet(exceptionSet)
   return bld.IPSet()
+})
+
+// writerPrivateIPSet 返回适合写入 MMDB 的 PRIVATE 网段，排除 mmdbwriter 内置别名网络。
+func writerPrivateIPSet() (*netipx.IPSet, error) {
+  reserved, err := reservedIPSet()
+  if err != nil {
+    return nil, err
+  }
+  aliases := new(netipx.IPSetBuilder)
+  for _, value := range writerAliasedCIDRs {
+    pfx, err := netip.ParsePrefix(value)
+    if err != nil {
+      return nil, err
+    }
+    aliases.AddPrefix(pfx)
+  }
+  aliasSet, err := aliases.IPSet()
+  if err != nil {
+    return nil, err
+  }
+  private := new(netipx.IPSetBuilder)
+  private.AddSet(reserved)
+  private.RemoveSet(aliasSet)
+  return private.IPSet()
 })
 
 
@@ -658,7 +675,7 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
 
   var privateSet *netipx.IPSet
   if includePrivate {
-    privateSet, err = reservedIPSet()
+    privateSet, err = writerPrivateIPSet()
     if err != nil { return err }
   }
   cnSet, err := cnBuilder.IPSet()
