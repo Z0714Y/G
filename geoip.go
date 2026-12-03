@@ -127,6 +127,10 @@ func run() error {
   writeJobSummary(result)
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
 
+  forceUpdate := os.Getenv("FORCE_UPDATE") == "true"
+  if forceUpdate && (!result.CN.Success || !result.ASN.Success) {
+    return errors.New("manual force update requires both CN and ASN builds to succeed")
+  }
   if !result.CN.Success && !result.ASN.Success {
     if result.CN.Disabled && result.ASN.Disabled {
       return nil
@@ -134,7 +138,7 @@ func run() error {
     return errors.New("all enabled database builds failed")
   }
   if os.Getenv("GITHUB_ACTIONS") == "true" {
-    if err := publish(result); err != nil {
+    if err := publish(result, forceUpdate); err != nil {
       return fmt.Errorf("publication: %w", err)
     }
   }
@@ -1162,11 +1166,14 @@ func writeJobSummary(result buildResult) {
 }
 
 // --- 数据库发布总流程 ---
-// publish 仅发布构建成功且内容发生变化的数据库，并更新 mmdb 分支。
-func publish(result buildResult) error {
+// publish 根据触发方式发布数据库，并更新 mmdb 分支。
+func publish(result buildResult, forceUpdate bool) error {
   repo := os.Getenv("GITHUB_REPOSITORY")
   if repo == "" || os.Getenv("GH_TOKEN") == "" {
     return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
+  }
+  if forceUpdate && (!result.CN.Success || !result.ASN.Success) {
+    return errors.New("force update requires both CN and ASN databases")
   }
 
   branchSHA, branchExists, err := branchSHA(repo)
@@ -1206,15 +1213,15 @@ func publish(result buildResult) error {
     if sha256Bytes(data) != item.SHA256 {
       return fmt.Errorf("%s changed after validation", name)
     }
-    if item.SHA256 != oldHashes[name] {
-      shouldPublish[name] = true
-    }
+    shouldPublish[name] = forceUpdate || item.SHA256 != oldHashes[name]
     curr[name] = data
   }
 
-  // 仅在数据库内容变化时创建新 commit。
-  shouldCommit := shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
+  shouldCommit := forceUpdate || shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
+    if forceUpdate && (len(curr["cn.mmdb"]) == 0 || len(curr["asn.mmdb"]) == 0) {
+      return errors.New("force update requires both database files")
+    }
     commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr)
     if err != nil {
       return err
@@ -1236,8 +1243,7 @@ func publish(result buildResult) error {
     }
   }
 
-  // 使用 mmdb 分支中的当前有效数据库创建或补齐 GitHub Release。
-  releaseStatus, releaseErr := publishRelease(repo, curr)
+  releaseStatus, releaseErr := publishRelease(repo, curr, forceUpdate)
 
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
@@ -1247,7 +1253,7 @@ func publish(result buildResult) error {
       if shouldCommit {
         branchStatus = "committed"
       }
-      fmt.Fprintf(file, "\n## Publication\n\n- mmdb branch: %s\n", branchStatus)
+      fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- mmdb branch: %s\n", forceUpdate, branchStatus)
       if cdnFailed {
         fmt.Fprintln(file, "- jsDelivr purge: failed")
       } else {
@@ -1568,8 +1574,8 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) {
   }
 }
 
-// publishRelease 对比最新发行版，仅在数据库内容变化时发布两个有效数据库。
-func publishRelease(repo string, databases map[string][]byte) (string, error) {
+// publishRelease 按触发方式创建发行版，并上传、校验两份数据库。
+func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) (string, error) {
   if len(databases["cn.mmdb"]) == 0 || len(databases["asn.mmdb"]) == 0 {
     return "skipped: both databases are required", nil
   }
@@ -1593,10 +1599,11 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
       latest = item
     }
   }
+
   var release githubRelease
   tag := ""
   created := false
-  if latest != nil {
+  if !forceUpdate && latest != nil {
     same, err := releaseAssetsMatch(repo, *latest, databases)
     if err != nil {
       return "failed", err
@@ -1624,6 +1631,9 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
     release, created, err = createGitHubRelease(repo, tag, notes)
     if err != nil {
       return "failed", fmt.Errorf("create Release %s: %w", tag, err)
+    }
+    if forceUpdate && !created {
+      return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
     }
   }
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
