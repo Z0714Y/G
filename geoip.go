@@ -1451,7 +1451,6 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
   req.Header.Set("Accept", "application/vnd.github+json")
   req.Header.Set("Authorization", "Bearer "+os.Getenv("GH_TOKEN"))
   req.Header.Set("Content-Type", "application/octet-stream")
-  req.Header.Set("Content-Length", strconv.Itoa(len(data)))
   req.Header.Set("User-Agent", "GeoIP/1.0")
   req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
@@ -1515,6 +1514,11 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) {
 func publishRelease(repo string, databases map[string][]byte) (string, error) {
   if len(databases["cn.mmdb"]) == 0 || len(databases["asn.mmdb"]) == 0 {
     return "skipped: both databases are required", nil
+  }
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    if int64(len(databases[name])) > maxDatabaseBytes {
+      return "failed", fmt.Errorf("%s exceeds the %d MiB release limit", name, maxDatabaseBytes/(1<<20))
+    }
   }
 
   releases, err := listGitHubReleases(repo)
