@@ -815,6 +815,13 @@ var globallyReachableCIDRs = []string{
 }
 
 func openValidatedMMDB(path, databaseType string) (*maxminddb.Reader, error) {
+  info, err := os.Stat(path)
+  if err != nil {
+    return nil, err
+  }
+  if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxDatabaseBytes {
+    return nil, fmt.Errorf("%s MMDB file has an invalid size or type", databaseType)
+  }
   reader, err := maxminddb.Open(path)
   if err != nil {
     return nil, err
