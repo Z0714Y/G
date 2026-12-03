@@ -13,6 +13,7 @@ import (
   "fmt"
   "io"
   "net/http"
+  "net/url"
   "net/netip"
   "os"
   "path/filepath"
@@ -1235,14 +1236,8 @@ func publish(result buildResult) error {
     }
   }
 
-  // 将当前有效数据库准备为发行版附件，构建失败的数据库沿用 mmdb 分支版本。
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if data, ok := curr[name]; ok {
-      if err := os.WriteFile(filepath.Join("output", name), data, 0644); err != nil {
-        return fmt.Errorf("prepare release asset %s: %w", name, err)
-      }
-    }
-  }
+  // 使用 mmdb 分支中的当前有效数据库创建或补齐 GitHub Release。
+  releaseStatus, releaseErr := publishRelease(repo, curr)
 
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
@@ -1258,13 +1253,287 @@ func publish(result buildResult) error {
       } else {
         fmt.Fprintln(file, "- jsDelivr purge: success")
       }
+      fmt.Fprintf(file, "- GitHub Release: %s\\n", releaseStatus)
+      if releaseErr != nil {
+        fmt.Fprintf(file, "  - Error: %s\\n", releaseErr)
+      }
       file.Close()
     }
   }
   if cdnFailed {
     fmt.Fprintln(os.Stderr, "jsDelivr purge failed; database publication remains valid")
   }
+  if releaseErr != nil {
+    return fmt.Errorf("GitHub Release: %w", releaseErr)
+  }
   return nil
+}
+
+type githubReleaseAsset struct {
+  Name               string `json:"name"`
+  Digest             string `json:"digest"`
+  BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type githubRelease struct {
+  ID          int64                `json:"id"`
+  TagName     string               `json:"tag_name"`
+  Name        string               `json:"name"`
+  Body        string               `json:"body"`
+  UploadURL   string               `json:"upload_url"`
+  PublishedAt string               `json:"published_at"`
+  CreatedAt   string               `json:"created_at"`
+  Draft       bool                 `json:"draft"`
+  Prerelease  bool                 `json:"prerelease"`
+  Assets      []githubReleaseAsset `json:"assets"`
+}
+
+// listGitHubReleases 获取全部发行版，避免历史编号超过单页限制后重复计数。
+func listGitHubReleases(repo string) ([]githubRelease, error) {
+  releases := make([]githubRelease, 0, 32)
+  for page := 1; page <= 1000; page++ {
+    endpoint := fmt.Sprintf("repos/%s/releases?per_page=100&page=%d", repo, page)
+    output, err := githubAPIRequest(http.MethodGet, endpoint, nil)
+    if err != nil {
+      return nil, err
+    }
+    var batch []githubRelease
+    if err := json.Unmarshal(output, &batch); err != nil {
+      return nil, fmt.Errorf("decode GitHub Releases page %d: %w", page, err)
+    }
+    releases = append(releases, batch...)
+    if len(batch) < 100 {
+      return releases, nil
+    }
+  }
+  return nil, errors.New("GitHub Releases pagination exceeded 1000 pages")
+}
+
+// releaseTagNumbers 解析新旧标签，旧版 vYYYY.MM.DD.N 仅提供累计编号。
+func releaseTagNumbers(tag string) (string, int, int, bool) {
+  legacy := strings.HasPrefix(tag, "v")
+  tag = strings.TrimPrefix(tag, "v")
+  parts := strings.Split(tag, ".")
+  if len(parts) != 4 && len(parts) != 5 {
+    return "", 0, 0, false
+  }
+  date := strings.Join(parts[:3], ".")
+  if _, err := time.Parse("2006.01.02", date); err != nil {
+    return "", 0, 0, false
+  }
+  total, err := strconv.Atoi(parts[3])
+  if err != nil || total < 1 {
+    return "", 0, 0, false
+  }
+  daily := 0
+  if len(parts) == 5 && !legacy {
+    daily, err = strconv.Atoi(parts[4])
+    if err != nil || daily < 1 {
+      return "", 0, 0, false
+    }
+  } else if len(parts) == 5 {
+    return "", 0, 0, false
+  }
+  return date, total, daily, true
+}
+
+// nextReleaseTag 按 YYYY.MM.DD.累计数量.当日次数 生成下一个标签。
+func nextReleaseTag(releases []githubRelease, now time.Time) string {
+  date := now.Format("2006.01.02")
+  total, daily := 0, 0
+  for _, release := range releases {
+    tagDate, tagTotal, tagDaily, ok := releaseTagNumbers(release.TagName)
+    if !ok {
+      continue
+    }
+    if tagTotal > total {
+      total = tagTotal
+    }
+    if tagDate == date && tagDaily > daily {
+      daily = tagDaily
+    }
+  }
+  return fmt.Sprintf("%s.%d.%d", date, total+1, daily+1)
+}
+
+// releaseAssetsMatch 检查最新发行版是否已经包含完全相同的两份数据库。
+func releaseAssetsMatch(release githubRelease, databases map[string][]byte) (bool, error) {
+  assets := make(map[string]githubReleaseAsset, len(release.Assets))
+  for _, asset := range release.Assets {
+    assets[asset.Name] = asset
+  }
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    data, ok := databases[name]
+    if !ok {
+      return false, nil
+    }
+    asset, ok := assets[name]
+    if !ok {
+      return false, nil
+    }
+    expected := "sha256:" + sha256Bytes(data)
+    if asset.Digest != "" {
+      if asset.Digest != expected {
+        return false, nil
+      }
+      continue
+    }
+    if asset.BrowserDownloadURL == "" {
+      return false, fmt.Errorf("Release asset %s has neither digest nor download URL", name)
+    }
+    downloaded, status, err := fetchHTTP(asset.BrowserDownloadURL, "", nil, maxDatabaseBytes)
+    if err != nil {
+      return false, fmt.Errorf("verify previous Release asset %s: %w", name, err)
+    }
+    if status != http.StatusOK {
+      return false, fmt.Errorf("verify previous Release asset %s: HTTP %d", name, status)
+    }
+    if sha256Bytes(downloaded) != sha256Bytes(data) {
+      return false, nil
+    }
+  }
+  return true, nil
+}
+
+// createGitHubRelease 创建正式发行版，并将标签固定到 main 当前提交。
+func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
+  payload := map[string]any{
+    "tag_name": tag,
+    "name": tag,
+    "body": notes,
+    "target_commitish": "main",
+    "draft": false,
+    "prerelease": false,
+  }
+  output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/releases", payload)
+  if err != nil {
+    return githubRelease{}, err
+  }
+  var release githubRelease
+  if err := json.Unmarshal(output, &release); err != nil {
+    return githubRelease{}, err
+  }
+  if release.ID == 0 || release.UploadURL == "" {
+    return githubRelease{}, errors.New("GitHub returned an incomplete Release response")
+  }
+  return release, nil
+}
+
+// uploadReleaseAsset 上传数据库文件，并校验 GitHub 返回的 SHA-256。
+func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) error {
+  uploadURL := strings.Split(release.UploadURL, "{")[0]
+  parsed, err := url.Parse(uploadURL)
+  if err != nil {
+    return err
+  }
+  expectedPath := "/repos/" + repo + "/releases/" + strconv.FormatInt(release.ID, 10) + "/assets"
+  if parsed.Scheme != "https" || parsed.Host != "uploads.github.com" || parsed.Path != expectedPath {
+    return errors.New("GitHub returned an unexpected Release upload URL")
+  }
+  query := parsed.Query()
+  query.Set("name", name)
+  parsed.RawQuery = query.Encode()
+
+  req, err := http.NewRequest(http.MethodPost, parsed.String(), bytes.NewReader(data))
+  if err != nil {
+    return err
+  }
+  req.Header.Set("Accept", "application/vnd.github+json")
+  req.Header.Set("Authorization", "Bearer "+os.Getenv("GH_TOKEN"))
+  req.Header.Set("Content-Type", "application/octet-stream")
+  req.Header.Set("Content-Length", strconv.Itoa(len(data)))
+  req.Header.Set("User-Agent", "GeoIP/1.0")
+  req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+
+  uploadClient := *client
+  uploadClient.Timeout = 15 * time.Minute
+  uploadClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+    return errors.New("unexpected redirect while uploading Release asset")
+  }
+  resp, err := uploadClient.Do(req)
+  if err != nil {
+    return fmt.Errorf("upload %s: %w", name, err)
+  }
+  response, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+  resp.Body.Close()
+  if readErr != nil {
+    return readErr
+  }
+  if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+    return fmt.Errorf("upload %s: HTTP %d: %s", name, resp.StatusCode, strings.TrimSpace(string(response)))
+  }
+  var asset githubReleaseAsset
+  if err := json.Unmarshal(response, &asset); err != nil {
+    return fmt.Errorf("decode uploaded %s asset: %w", name, err)
+  }
+  expectedDigest := "sha256:" + sha256Bytes(data)
+  if asset.Name != name || asset.Digest != expectedDigest {
+    return fmt.Errorf("uploaded %s asset integrity check failed", name)
+  }
+  return nil
+}
+
+// deleteGitHubRelease 清理上传失败的发行版及其标签。
+func deleteGitHubRelease(repo string, release githubRelease, tag string) {
+  if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil); err != nil {
+    fmt.Fprintf(os.Stderr, "Release cleanup failed: %v\\n", err)
+    return
+  }
+  endpoint := "repos/" + repo + "/git/refs/tags/" + url.PathEscape(tag)
+  if _, err := githubAPIRequest(http.MethodDelete, endpoint, nil); err != nil {
+    fmt.Fprintf(os.Stderr, "Release tag cleanup failed: %v\\n", err)
+  }
+}
+
+// publishRelease 对比最新发行版，仅在数据库内容变化时发布两个有效数据库。
+func publishRelease(repo string, databases map[string][]byte) (string, error) {
+  if len(databases["cn.mmdb"]) == 0 || len(databases["asn.mmdb"]) == 0 {
+    return "skipped: both databases are required", nil
+  }
+
+  releases, err := listGitHubReleases(repo)
+  if err != nil {
+    return "failed", err
+  }
+  var latest *githubRelease
+  for i := range releases {
+    item := &releases[i]
+    if item.Draft || item.Prerelease {
+      continue
+    }
+    if latest == nil || item.PublishedAt > latest.PublishedAt {
+      latest = item
+    }
+  }
+  if latest != nil {
+    same, err := releaseAssetsMatch(*latest, databases)
+    if err != nil {
+      return "failed", err
+    }
+    if same {
+      return "skipped: database contents unchanged", nil
+    }
+  }
+
+  now := time.Now().In(time.FixedZone("CST", 8*60*60))
+  tag := nextReleaseTag(releases, now)
+  notes := fmt.Sprintf(
+    "Build time: %s\\ncn.mmdb SHA-256: %s\\nasn.mmdb SHA-256: %s",
+    now.Format("2006-01-02 15:04:05 CST"),
+    sha256Bytes(databases["cn.mmdb"]),
+    sha256Bytes(databases["asn.mmdb"]),
+  )
+  release, err := createGitHubRelease(repo, tag, notes)
+  if err != nil {
+    return "failed", fmt.Errorf("create Release %s: %w", tag, err)
+  }
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    if err := uploadReleaseAsset(release, repo, name, databases[name]); err != nil {
+      deleteGitHubRelease(repo, release, tag)
+      return "failed", err
+    }
+  }
+  return "published: " + tag, nil
 }
 
 // githubAPIRequest 统一处理 GitHub API 请求、鉴权、重试和响应检查。
