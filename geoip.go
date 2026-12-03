@@ -1469,6 +1469,30 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
 
 // uploadReleaseAsset 上传数据库文件，并校验 GitHub 返回的 SHA-256。
 func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) error {
+  expectedDigest := "sha256:" + sha256Bytes(data)
+  for _, existing := range release.Assets {
+    if existing.Name != name {
+      continue
+    }
+    if existing.Digest == expectedDigest {
+      return nil
+    }
+    if existing.Digest == "" {
+      downloaded, err := downloadGitHubAsset(repo, existing.ID)
+      if err != nil {
+        return fmt.Errorf("verify existing %s asset: %w", name, err)
+      }
+      if sha256Bytes(downloaded) == sha256Bytes(data) {
+        return nil
+      }
+    }
+    if existing.ID <= 0 {
+      return fmt.Errorf("cannot replace existing %s asset without a valid ID", name)
+    }
+    if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, existing.ID), nil); err != nil {
+      return fmt.Errorf("remove outdated %s asset: %w", name, err)
+    }
+  }
   uploadURL := strings.Split(release.UploadURL, "{")[0]
   parsed, err := url.Parse(uploadURL)
   if err != nil {
@@ -1513,7 +1537,6 @@ func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) e
   if err := json.Unmarshal(response, &asset); err != nil {
     return fmt.Errorf("decode uploaded %s asset: %w", name, err)
   }
-  expectedDigest := "sha256:" + sha256Bytes(data)
   if asset.Name != name {
     return fmt.Errorf("uploaded %s asset name mismatch", name)
   }
@@ -1653,7 +1676,7 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
     resp.Body.Close()
     if readErr != nil {
       lastErr = readErr
-      if attempt < maxHTTPAttempts {
+      if method != http.MethodPost && attempt < maxHTTPAttempts {
         time.Sleep(time.Duration(attempt*2) * time.Second)
         continue
       }
