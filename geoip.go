@@ -128,9 +128,6 @@ func run() error {
   fmt.Printf("CN: %t, ASN: %t\n", result.CN.Success, result.ASN.Success)
 
   forceUpdate := os.Getenv("FORCE_UPDATE") == "true"
-  if forceUpdate && (!result.CN.Success || !result.ASN.Success) {
-    return errors.New("manual force update requires both CN and ASN builds to succeed")
-  }
   if !result.CN.Success && !result.ASN.Success {
     if result.CN.Disabled && result.ASN.Disabled {
       return nil
@@ -1172,9 +1169,6 @@ func publish(result buildResult, forceUpdate bool) error {
   if repo == "" || os.Getenv("GH_TOKEN") == "" {
     return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
   }
-  if forceUpdate && (!result.CN.Success || !result.ASN.Success) {
-    return errors.New("force update requires both CN and ASN databases")
-  }
 
   branchSHA, branchExists, err := branchSHA(repo)
   if err != nil {
@@ -1201,6 +1195,7 @@ func publish(result buildResult, forceUpdate bool) error {
     "asn.mmdb": result.ASN,
   }
   shouldPublish := make(map[string]bool, 2)
+  successful := make(map[string][]byte, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
     if !item.Success {
@@ -1215,13 +1210,11 @@ func publish(result buildResult, forceUpdate bool) error {
     }
     shouldPublish[name] = forceUpdate || item.SHA256 != oldHashes[name]
     curr[name] = data
+    successful[name] = data
   }
 
-  shouldCommit := forceUpdate || shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
+  shouldCommit := forceUpdate && len(successful) > 0 || shouldPublish["cn.mmdb"] || shouldPublish["asn.mmdb"]
   if shouldCommit {
-    if forceUpdate && (len(curr["cn.mmdb"]) == 0 || len(curr["asn.mmdb"]) == 0) {
-      return errors.New("force update requires both database files")
-    }
     commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, curr)
     if err != nil {
       return err
@@ -1243,7 +1236,7 @@ func publish(result buildResult, forceUpdate bool) error {
     }
   }
 
-  releaseStatus, releaseErr := publishRelease(repo, curr, forceUpdate)
+  releaseStatus, releaseErr := publishRelease(repo, successful, forceUpdate)
 
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
@@ -1363,17 +1356,13 @@ func nextReleaseTag(releases []githubRelease, now time.Time) string {
   return fmt.Sprintf("%s.%d.%d", date, total+1, daily+1)
 }
 
-// releaseAssetsMatch 检查最新发行版是否已经包含完全相同的两份数据库。
+// releaseAssetsMatch 检查本次成功构建的数据库是否已存在于发行版。
 func releaseAssetsMatch(repo string, release githubRelease, databases map[string][]byte) (bool, error) {
   assets := make(map[string]githubReleaseAsset, len(release.Assets))
   for _, asset := range release.Assets {
     assets[asset.Name] = asset
   }
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    data, ok := databases[name]
-    if !ok {
-      return false, nil
-    }
+  for name, data := range databases {
     asset, ok := assets[name]
     if !ok {
       return false, nil
@@ -1393,7 +1382,7 @@ func releaseAssetsMatch(repo string, release githubRelease, databases map[string
       return false, nil
     }
   }
-  return true, nil
+  return len(databases) > 0, nil
 }
 
 // downloadGitHubAsset 通过带鉴权的 API 下载附件，支持私有仓库及 GitHub 安全重定向。
@@ -1574,14 +1563,17 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) {
   }
 }
 
-// publishRelease 按触发方式创建发行版，并上传、校验两份数据库。
+// publishRelease 按触发方式发布本次成功构建的数据库。
 func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) (string, error) {
-  if len(databases["cn.mmdb"]) == 0 || len(databases["asn.mmdb"]) == 0 {
-    return "skipped: both databases are required", nil
+  if len(databases) == 0 {
+    return "skipped: no successful databases", nil
   }
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if int64(len(databases[name])) > maxDatabaseBytes {
-      return "failed", fmt.Errorf("%s exceeds the %d MiB release limit", name, maxDatabaseBytes/(1<<20))
+  for name, data := range databases {
+    if name != "cn.mmdb" && name != "asn.mmdb" {
+      return "failed", fmt.Errorf("unexpected database: %s", name)
+    }
+    if int64(len(data)) == 0 || int64(len(data)) > maxDatabaseBytes {
+      return "failed", fmt.Errorf("%s has an invalid size", name)
     }
   }
 
@@ -1592,11 +1584,9 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
   var latest *githubRelease
   for i := range releases {
     item := &releases[i]
-    if item.Draft || item.Prerelease {
-      continue
-    }
-    if latest == nil {
+    if !item.Draft && !item.Prerelease {
       latest = item
+      break
     }
   }
 
@@ -1609,10 +1599,16 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
       return "failed", err
     }
     if same {
-      return "skipped: database contents unchanged", nil
+      return "skipped: successful database contents unchanged", nil
     }
-    if strings.Contains(latest.Body, "cn.mmdb SHA-256: "+sha256Bytes(databases["cn.mmdb"])) &&
-      strings.Contains(latest.Body, "asn.mmdb SHA-256: "+sha256Bytes(databases["asn.mmdb"])) {
+    matchesNotes := true
+    for name, data := range databases {
+      if !strings.Contains(latest.Body, name+" SHA-256: "+sha256Bytes(data)) {
+        matchesNotes = false
+        break
+      }
+    }
+    if matchesNotes {
       release = *latest
       tag = release.TagName
     }
@@ -1621,12 +1617,12 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
   if release.ID == 0 {
     now := time.Now().In(time.FixedZone("CST", 8*60*60))
     tag = nextReleaseTag(releases, now)
-    notes := fmt.Sprintf(
-      "Build time: %s\ncn.mmdb SHA-256: %s\nasn.mmdb SHA-256: %s",
-      now.Format("2006-01-02 15:04:05 CST"),
-      sha256Bytes(databases["cn.mmdb"]),
-      sha256Bytes(databases["asn.mmdb"]),
-    )
+    notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
+    for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+      if data, ok := databases[name]; ok {
+        notes += fmt.Sprintf("\n%s SHA-256: %s", name, sha256Bytes(data))
+      }
+    }
     var err error
     release, created, err = createGitHubRelease(repo, tag, notes)
     if err != nil {
@@ -1637,7 +1633,11 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
     }
   }
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if err := uploadReleaseAsset(release, repo, name, databases[name]); err != nil {
+    data, ok := databases[name]
+    if !ok {
+      continue
+    }
+    if err := uploadReleaseAsset(release, repo, name, data); err != nil {
       if created {
         deleteGitHubRelease(repo, release, tag)
       }
