@@ -1813,7 +1813,8 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
   return nil, fmt.Errorf("GitHub API %s %s failed after %d attempts: %w", method, endpoint, maxHTTPAttempts, lastErr)
 }
 
-// --- mmdb 分支读取与数据库文件获取 ---func branchSHA(repo string) (string, bool, error) {
+// --- mmdb 分支读取与数据库文件获取 ---
+func branchSHA(repo string) (string, bool, error) {
   output, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/ref/heads/mmdb", nil)
   if err != nil {
     if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "Not Found") {
