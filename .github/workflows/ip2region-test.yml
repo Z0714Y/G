@@ -301,7 +301,7 @@ jobs:
             grep -F "2001:288:" testdata/ipv6_source.txt | head -n 8 || true
             echo
             echo "IPv6 2001:420 相关记录："
-            grep -F "2001:420:" testdata/ipv6_source.txt | head -n 8 || true
+            grep -F "2001:420:" testdata/ipv6_source.txt | head -n 100 || true
           } | tee source-samples.txt
           {
             echo "## ip2region 与当前 cn.mmdb 差异及 ipapi.is 交叉验证"
