@@ -1641,15 +1641,15 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 }
 
 // deleteGitHubRelease 清理上传失败的发行版及其标签。
-func deleteGitHubRelease(repo string, release githubRelease, tag string) {
+func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
   if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil); err != nil {
-    fmt.Fprintf(os.Stderr, "Release cleanup failed: %v\n", err)
-    return
+    return fmt.Errorf("delete incomplete Release: %w", err)
   }
   endpoint := "repos/" + repo + "/git/refs/tags/" + url.PathEscape(tag)
   if _, err := githubAPIRequest(http.MethodDelete, endpoint, nil); err != nil {
-    fmt.Fprintf(os.Stderr, "Release tag cleanup failed: %v\n", err)
+    return fmt.Errorf("delete incomplete Release tag: %w", err)
   }
+  return nil
 }
 
 // publishRelease 发布包含 CN 与 ASN 的完整数据库快照。
@@ -1724,10 +1724,13 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
     }
   }
   if len(uploadErrors) > 0 {
+    uploadErr := strings.Join(uploadErrors, "; ")
     if created {
-      deleteGitHubRelease(repo, release, tag)
+      if err := deleteGitHubRelease(repo, release, tag); err != nil {
+        return "failed: cleanup incomplete", fmt.Errorf("Release %s upload errors: %s; cleanup: %w", tag, uploadErr, err)
+      }
     }
-    return "failed", fmt.Errorf("Release %s upload errors: %s", tag, strings.Join(uploadErrors, "; "))
+    return "failed", fmt.Errorf("Release %s upload errors: %s", tag, uploadErr)
   }
   return "published: " + tag, nil
 }
