@@ -26,9 +26,11 @@ jobs:
           commit="ac864b6e19012e68cbd45c7f6bdfb4a69898d78c"
           mmdb="8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e"
           mkdir -p testdata
-          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/${commit}/data/ipv4_source.txt" -o testdata/ipv4_source.txt
-          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/${commit}/data/ipv6_source.txt" -o testdata/ipv6_source.txt
-          curl -fL --retry 3 "https://raw.githubusercontent.com/Z0714Y/GeoIP/${mmdb}/cn.mmdb" -o testdata/cn.mmdb
+          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv4_source.txt" -o testdata/ipv4_source.txt
+          curl -fL --retry 3 "https://raw.githubusercontent.com/lionsoul2014/ip2region/\${commit}/data/ipv6_source.txt" -o testdata/ipv6_source.txt
+          curl -fL --retry 3 "https://raw.githubusercontent.com/Z0714Y/GeoIP/\${mmdb}/cn.mmdb" -o testdata/cn.mmdb
+          curl -fL --retry 3 "https://download.db-ip.com/free/dbip-country-lite-2026-12.csv.gz" -o testdata/dbip.csv.gz
+          echo "5e117aaaf41be5df502c02ca224088d0  testdata/dbip.csv.gz" | md5sum -c -
           sha256sum testdata/*
 
       - name: 比较 CN 网段
@@ -43,7 +45,10 @@ jobs:
 
           import (
             "bufio"
+            "compress/gzip"
+            "encoding/csv"
             "fmt"
+            "io"
             "math/big"
             "net/netip"
             "os"
@@ -99,21 +104,74 @@ jobs:
             builder := new(netipx.IPSetBuilder)
             count := 0
             for result := range db.Networks() {
-              var record struct {
-                Country struct {
-                  ISOCode string `maxminddb:"iso_code"`
-                } `maxminddb:"country"`
-              }
+              var record map[string]any
               if err := result.Decode(&record); err != nil {
                 return nil, count, err
               }
-              if strings.EqualFold(record.Country.ISOCode, "CN") {
+              country, _ := record["country"].(map[string]any)
+              code, _ := country["iso_code"].(string)
+              if strings.EqualFold(code, "CN") {
                 builder.AddPrefix(result.Prefix())
                 count++
               }
             }
             set, err := builder.IPSet()
             return set, count, err
+          }
+
+          func loadDBIP(path string) (*netipx.IPSet, *netipx.IPSet, int, error) {
+            file, err := os.Open(path)
+            if err != nil {
+              return nil, nil, 0, err
+            }
+            defer file.Close()
+            zipped, err := gzip.NewReader(file)
+            if err != nil {
+              return nil, nil, 0, err
+            }
+            defer zipped.Close()
+
+            reader := csv.NewReader(zipped)
+            all, cn := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
+            count := 0
+            for {
+              row, err := reader.Read()
+              if err == io.EOF {
+                break
+              }
+              if err != nil {
+                return nil, nil, count, err
+              }
+              if len(row) != 3 {
+                return nil, nil, count, fmt.Errorf("DB-IP row %d: invalid column count", count+1)
+              }
+              start, err1 := netip.ParseAddr(strings.TrimSpace(row[0]))
+              end, err2 := netip.ParseAddr(strings.TrimSpace(row[1]))
+              if err1 != nil || err2 != nil || start.Is4() != end.Is4() || start.Compare(end) > 0 {
+                return nil, nil, count, fmt.Errorf("DB-IP row %d: invalid IP range", count+1)
+              }
+              ipRange := netipx.IPRangeFrom(start, end)
+              all.AddRange(ipRange)
+              if strings.EqualFold(strings.TrimSpace(row[2]), "CN") {
+                cn.AddRange(ipRange)
+              }
+              count++
+            }
+            allSet, err := all.IPSet()
+            if err != nil {
+              return nil, nil, count, err
+            }
+            cnSet, err := cn.IPSet()
+            return allSet, cnSet, count, err
+          }
+
+          func difference(a, b *netipx.IPSet) *netipx.IPSet {
+            builder := new(netipx.IPSetBuilder)
+            builder.AddSet(a)
+            builder.RemoveSet(b)
+            result, err := builder.IPSet()
+            check(err)
+            return result
           }
 
           func stats(label string, set *netipx.IPSet) {
@@ -138,6 +196,8 @@ jobs:
             check(err)
             current, currentCount, err := loadCurrent("testdata/cn.mmdb")
             check(err)
+            dbipAll, dbipCN, dbipCount, err := loadDBIP("testdata/dbip.csv.gz")
+            check(err)
 
             sourceBuilder := new(netipx.IPSetBuilder)
             sourceBuilder.AddSet(source4)
@@ -145,23 +205,22 @@ jobs:
             source, err := sourceBuilder.IPSet()
             check(err)
 
-            addedBuilder := new(netipx.IPSetBuilder)
-            addedBuilder.AddSet(source)
-            addedBuilder.RemoveSet(current)
-            added, err := addedBuilder.IPSet()
-            check(err)
-
-            missingBuilder := new(netipx.IPSetBuilder)
-            missingBuilder.AddSet(current)
-            missingBuilder.RemoveSet(source)
-            missing, err := missingBuilder.IPSet()
-            check(err)
+            added := difference(source, current)
+            missing := difference(current, source)
+            dbipOther := difference(dbipAll, dbipCN)
+            addedUncovered := difference(added, dbipAll)
+            addedOther := difference(difference(added, dbipCN), addedUncovered)
+            addedConfirmedCN := difference(difference(added, dbipOther), addedUncovered)
 
             fmt.Printf("ip2region 原始 CN 记录：IPv4=%d，IPv6=%d\n", raw4, raw6)
             fmt.Printf("当前 cn.mmdb CN 记录：%d\n", currentCount)
+            fmt.Printf("DB-IP Lite 总记录：%d\n", dbipCount)
             stats("ip2region 合并后", source)
             stats("新增（源有、当前没有）", added)
             stats("当前独有（源没有）", missing)
+            stats("新增中 DB-IP 明确标为 CN", addedConfirmedCN)
+            stats("新增中 DB-IP 明确标为非 CN", addedOther)
+            stats("新增中 DB-IP 未覆盖", addedUncovered)
           }
 
           func check(err error) {
@@ -173,11 +232,13 @@ jobs:
           EOF
           go run compare.go | tee comparison.txt
           {
-            echo "## ip2region 与当前 cn.mmdb 差异"
+            echo "## ip2region 与当前 cn.mmdb 差异及 DB-IP 交叉验证"
             echo
-            echo '固定上游 Commit：`ac864b6e19012e68cbd45c7f6bdfb4a69898d78c`'
+            echo "ip2region Commit：ac864b6e19012e68cbd45c7f6bdfb4a69898d78c"
             echo
-            echo '固定当前数据库 Commit：`8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e`'
+            echo "当前 cn.mmdb Commit：8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e"
+            echo
+            echo "DB-IP Lite：2026-12，CC BY 4.0，仅用于交叉验证。"
             echo
             cat comparison.txt
           } >> "$GITHUB_STEP_SUMMARY"
