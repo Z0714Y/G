@@ -1636,13 +1636,25 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
 
 // uploadReleaseAsset 上传附件；新发行版不允许存在重复文件。
 func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) error {
+  expected := sha256Bytes(data)
   for _, asset := range release.Assets {
-    if asset.Name == name {
-      if asset.Digest == "sha256:"+sha256Bytes(data) {
+    if asset.Name != name {
+      continue
+    }
+    if asset.Digest != "" {
+      if asset.Digest == "sha256:"+expected {
         return nil
       }
-      return fmt.Errorf("new Release already contains an unexpected %s asset", name)
+      return fmt.Errorf("Release already contains an unexpected %s asset", name)
     }
+    downloaded, err := downloadGitHubAsset(repo, asset.ID)
+    if err != nil {
+      return fmt.Errorf("verify existing Release asset %s: %w", name, err)
+    }
+    if sha256Bytes(downloaded) == expected {
+      return nil
+    }
+    return fmt.Errorf("Release already contains an unexpected %s asset", name)
   }
   return uploadReleaseAssetData(release, repo, name, data)
 }
@@ -1742,14 +1754,16 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 
 // deleteGitHubRelease 清理上传失败的发行版及其标签。
 func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
-  if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil); err != nil {
-    return fmt.Errorf("delete incomplete Release: %w", err)
-  }
+  _, releaseErr := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
   endpoint := "repos/" + repo + "/git/refs/tags/" + url.PathEscape(tag)
-  if _, err := githubAPIRequest(http.MethodDelete, endpoint, nil); err != nil {
-    return fmt.Errorf("delete incomplete Release tag: %w", err)
+  _, tagErr := githubAPIRequest(http.MethodDelete, endpoint, nil)
+  if releaseErr != nil {
+    releaseErr = fmt.Errorf("delete incomplete Release: %w", releaseErr)
   }
-  return nil
+  if tagErr != nil {
+    tagErr = fmt.Errorf("delete incomplete Release tag: %w", tagErr)
+  }
+  return errors.Join(releaseErr, tagErr)
 }
 
 // publishRelease 发布包含 CN 与 ASN 的完整数据库快照。
