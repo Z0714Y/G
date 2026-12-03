@@ -1403,7 +1403,15 @@ func downloadGitHubAsset(repo string, assetID int64) ([]byte, error) {
   req.Header.Set("Authorization", "Bearer "+os.Getenv("GH_TOKEN"))
   req.Header.Set("User-Agent", "GeoIP/1.0")
   req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-  resp, err := client.Do(req)
+  downloadClient := *client
+  downloadClient.Timeout = 15 * time.Minute
+  downloadClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+    if next.URL.Scheme != "https" || len(via) >= 10 {
+      return errors.New("unsafe Release asset redirect")
+    }
+    return nil
+  }
+  resp, err := downloadClient.Do(req)
   if err != nil {
     return nil, err
   }
@@ -1422,7 +1430,7 @@ func downloadGitHubAsset(repo string, assetID int64) ([]byte, error) {
 }
 
 // createGitHubRelease 创建正式发行版，并将标签固定到 main 当前提交。
-func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
+func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
   payload := map[string]any{
     "tag_name": tag,
     "name": tag,
@@ -1435,28 +1443,28 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
   if err != nil {
     recovered, lookupErr := githubAPIRequest(http.MethodGet, "repos/"+repo+"/releases/tags/"+url.PathEscape(tag), nil)
     if lookupErr != nil {
-      return githubRelease{}, err
+      return githubRelease{}, false, err
     }
     var existing githubRelease
     if decodeErr := json.Unmarshal(recovered, &existing); decodeErr != nil {
-      return githubRelease{}, decodeErr
+      return githubRelease{}, false, decodeErr
     }
     if existing.TagName != tag || existing.Name != tag || existing.Body != notes || existing.Draft || existing.Prerelease {
-      return githubRelease{}, fmt.Errorf("Release tag %s exists but does not match this publication", tag)
+      return githubRelease{}, false, fmt.Errorf("Release tag %s exists but does not match this publication", tag)
     }
     output = recovered
   }
   var release githubRelease
   if err := json.Unmarshal(output, &release); err != nil {
-    return githubRelease{}, err
+    return githubRelease{}, false, err
   }
   if release.TagName != tag || release.Name != tag || release.Body != notes || release.Draft || release.Prerelease {
-    return githubRelease{}, errors.New("GitHub returned a Release that does not match this publication")
+    return githubRelease{}, false, errors.New("GitHub returned a Release that does not match this publication")
   }
   if release.ID == 0 || release.UploadURL == "" {
-    return githubRelease{}, errors.New("GitHub returned an incomplete Release response")
+    return githubRelease{}, false, errors.New("GitHub returned an incomplete Release response")
   }
-  return release, nil
+  return release, err == nil, nil
 }
 
 // uploadReleaseAsset 上传数据库文件，并校验 GitHub 返回的 SHA-256。
@@ -1580,13 +1588,15 @@ func publishRelease(repo string, databases map[string][]byte) (string, error) {
     sha256Bytes(databases["cn.mmdb"]),
     sha256Bytes(databases["asn.mmdb"]),
   )
-  release, err := createGitHubRelease(repo, tag, notes)
+  release, created, err := createGitHubRelease(repo, tag, notes)
   if err != nil {
     return "failed", fmt.Errorf("create Release %s: %w", tag, err)
   }
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     if err := uploadReleaseAsset(release, repo, name, databases[name]); err != nil {
-      deleteGitHubRelease(repo, release, tag)
+      if created {
+        deleteGitHubRelease(repo, release, tag)
+      }
       return "failed", err
     }
   }
