@@ -1705,7 +1705,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
       notes += "\n" + name + ": retained from previous mmdb snapshot"
     }
   }
-  var err error
   release, created, err = createGitHubRelease(repo, tag, notes)
   if err != nil {
     return "failed", fmt.Errorf("create Release %s: %w", tag, err)
