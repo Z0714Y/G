@@ -74,6 +74,7 @@ const (
   maxDatabaseBytes = 512 * 1024 * 1024
   maxHTTPAttempts = 3
   maxSourceWorkers = 4
+  largeDownloadTimeout = 15 * time.Minute
 )
 
 var (
@@ -1001,6 +1002,9 @@ func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, 
     }
 
     requestClient := *client
+    if maxBytes > maxSourceBytes {
+      requestClient.Timeout = largeDownloadTimeout
+    }
     checkRedirect := requestClient.CheckRedirect
     requestClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
       if next.URL.Scheme != "https" {
@@ -1635,17 +1639,28 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool) 
       return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
     }
   }
+  uploaded := 0
+  uploadErrors := make([]string, 0, len(databases))
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     data, ok := databases[name]
     if !ok {
       continue
     }
     if err := uploadReleaseAsset(release, repo, name, data); err != nil {
-      if created {
-        deleteGitHubRelease(repo, release, tag)
-      }
-      return "failed", err
+      uploadErrors = append(uploadErrors, fmt.Sprintf("%s: %v", name, err))
+      continue
     }
+    uploaded++
+  }
+  if len(uploadErrors) > 0 {
+    if created && uploaded == 0 {
+      deleteGitHubRelease(repo, release, tag)
+    }
+    status := "failed"
+    if uploaded > 0 {
+      status = "published partially: " + tag
+    }
+    return status, fmt.Errorf("Release %s upload errors: %s", tag, strings.Join(uploadErrors, "; "))
   }
   return "published: " + tag, nil
 }
