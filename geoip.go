@@ -1750,7 +1750,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
       return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
     }
   }
-  uploaded := 0
   uploadErrors := make([]string, 0, len(databases))
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     data, ok := databases[name]
@@ -1761,7 +1760,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
       uploadErrors = append(uploadErrors, fmt.Sprintf("%s: %v", name, err))
       continue
     }
-    uploaded++
   }
   if len(uploadErrors) > 0 {
     if created {
