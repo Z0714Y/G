@@ -1694,22 +1694,22 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
   }
 
   now := time.Now().In(time.FixedZone("CST", 8*60*60))
-    tag = nextReleaseTag(releases, now)
-    notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
-    for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-      data := databases[name]
-      notes += fmt.Sprintf("\n%s SHA-256: %s", name, sha256Bytes(data))
-      if rebuilt[name] {
-        notes += "\n" + name + ": built in this run"
-      } else {
-        notes += "\n" + name + ": retained from previous mmdb snapshot"
-      }
+  tag = nextReleaseTag(releases, now)
+  notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    data := databases[name]
+    notes += fmt.Sprintf("\n%s SHA-256: %s", name, sha256Bytes(data))
+    if rebuilt[name] {
+      notes += "\n" + name + ": built in this run"
+    } else {
+      notes += "\n" + name + ": retained from previous mmdb snapshot"
     }
-    var err error
-    release, created, err = createGitHubRelease(repo, tag, notes)
-    if err != nil {
-      return "failed", fmt.Errorf("create Release %s: %w", tag, err)
-    }
+  }
+  var err error
+  release, created, err = createGitHubRelease(repo, tag, notes)
+  if err != nil {
+    return "failed", fmt.Errorf("create Release %s: %w", tag, err)
+  }
   if forceUpdate && !created {
     return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
   }
