@@ -276,8 +276,8 @@ jobs:
             stats("ip2region 合并后", source)
             stats("新增（源有、当前没有）", added)
             stats("当前独有（源没有）", missing)
-            stats("新增中 ipapi.is 明确标为 CN", addedConfirmedCN)
-            stats("新增中 ipapi.is 明确标为非 CN", addedOther)
+            stats("新增中 ipapi.is 标记为 CN（WHOIS）", addedConfirmedCN)
+            stats("新增中 ipapi.is 标记为非 CN（WHOIS）", addedOther)
             stats("新增中 ipapi.is 未覆盖", addedUncovered)
             samples("ipapi.is 明确标为非 CN 的新增样本（IPv4 后 IPv6，各 12 条）", addedOther, 12)
             samples("ipapi.is 明确标为 CN 的新增样本（IPv4 后 IPv6，各 12 条）", addedConfirmedCN, 12)
@@ -292,27 +292,16 @@ jobs:
           EOF
           go run compare.go | tee comparison.txt
           {
-            echo "## 原始数据记录核查"
-            echo
-            echo "IPv4 1.32.192 相关记录："
-            grep -F "1.32.192." testdata/ipv4_source.txt | head -n 8 || true
-            echo
-            echo "IPv6 2001:288 相关记录："
-            grep -F "2001:288:" testdata/ipv6_source.txt | head -n 8 || true
-            echo
-            echo "IPv6 2001:420 相关记录："
-            grep -F "2001:420:" testdata/ipv6_source.txt | head -n 100 || true
-          } | tee source-samples.txt
-          {
             echo "## ip2region 与当前 cn.mmdb 差异及 ipapi.is 交叉验证"
             echo
             echo "ip2region Commit：ac864b6e19012e68cbd45c7f6bdfb4a69898d78c"
             echo
             echo "当前 cn.mmdb Commit：8a4a01b44974496f9ef57a371111bd39c51ba99141d9cc9235f768291441bd4e"
             echo
-            echo "ipapi.is：固定 Git Commit d722911f，免费数据 CC BY-SA 4.0，仅用于交叉验证。"
+            echo "ipapi.is：固定 Git Commit d722911f，免费数据 CC BY-SA 4.0，基于 WHOIS。"
+            echo
+            echo "注意：WHOIS 国家不等同于实际地理位置；非 CN 结果只作线索，不能单独判定 ip2region 错误。"
             echo
             cat comparison.txt
             echo
-            cat source-samples.txt
           } >> "$GITHUB_STEP_SUMMARY"
