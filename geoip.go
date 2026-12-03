@@ -1218,7 +1218,6 @@ func publish(result buildResult, forceUpdate bool) error {
     return err
   }
 
-  curr := make(map[string][]byte, 2)
   oldHashes := make(map[string]string, 2)
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
@@ -1227,7 +1226,6 @@ func publish(result buildResult, forceUpdate bool) error {
         return err
       }
       if found {
-        curr[name] = data
         oldHashes[name] = sha256Bytes(data)
       }
     }
@@ -1254,7 +1252,6 @@ func publish(result buildResult, forceUpdate bool) error {
     }
     changed[name] = item.SHA256 != oldHashes[name]
     shouldPublish[name] = forceUpdate || changed[name]
-    curr[name] = data
     successful[name] = data
   }
 
