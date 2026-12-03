@@ -60,17 +60,17 @@ jobs:
             "go4.org/netipx"
           )
 
-          func loadSource(path string) (*netipx.IPSet, int, error) {
+          func loadSource(path string) (*netipx.IPSet, *netipx.IPSet, int, int, error) {
             file, err := os.Open(path)
             if err != nil {
-              return nil, 0, err
+              return nil, nil, 0, 0, err
             }
             defer file.Close()
 
-            builder := new(netipx.IPSetBuilder)
+            all, mainland := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
             scanner := bufio.NewScanner(file)
             scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
-            lines, accepted := 0, 0
+            lines, accepted, excluded := 0, 0, 0
 
             for scanner.Scan() {
               lines++
@@ -81,19 +81,32 @@ jobs:
               start, err1 := netip.ParseAddr(strings.TrimSpace(fields[0]))
               end, err2 := netip.ParseAddr(strings.TrimSpace(fields[1]))
               if err1 != nil || err2 != nil || start.Is4() != end.Is4() || start.Compare(end) > 0 {
-                return nil, accepted, fmt.Errorf("%s:%d: invalid IP range", path, lines)
+                return nil, nil, accepted, excluded, fmt.Errorf("%s:%d: invalid IP range", path, lines)
               }
-              builder.AddRange(netipx.IPRangeFrom(start, end))
+              ipRange := netipx.IPRangeFrom(start, end)
+              all.AddRange(ipRange)
               accepted++
+              region := strings.ToLower(strings.TrimSpace(fields[3]))
+              if strings.Contains(region, "香港") || strings.Contains(region, "澳门") || strings.Contains(region, "台湾") ||
+                strings.Contains(region, "hong kong") || strings.Contains(region, "macau") ||
+                strings.Contains(region, "macao") || strings.Contains(region, "taiwan") {
+                excluded++
+                continue
+              }
+              mainland.AddRange(ipRange)
             }
             if err := scanner.Err(); err != nil {
-              return nil, accepted, err
+              return nil, nil, accepted, excluded, err
             }
             if accepted == 0 {
-              return nil, 0, fmt.Errorf("%s: no CN ranges found", path)
+              return nil, nil, 0, 0, fmt.Errorf("%s: no CN ranges found", path)
             }
-            set, err := builder.IPSet()
-            return set, accepted, err
+            allSet, err := all.IPSet()
+            if err != nil {
+              return nil, nil, accepted, excluded, err
+            }
+            mainlandSet, err := mainland.IPSet()
+            return allSet, mainlandSet, accepted, excluded, err
           }
 
           func loadCurrent(path string) (*netipx.IPSet, int, error) {
@@ -298,9 +311,9 @@ jobs:
           }
 
           func main() {
-            source4, raw4, err := loadSource("testdata/ipv4_source.txt")
+            source4, mainland4, raw4, excluded4, err := loadSource("testdata/ipv4_source.txt")
             check(err)
-            source6, raw6, err := loadSource("testdata/ipv6_source.txt")
+            source6, mainland6, raw6, excluded6, err := loadSource("testdata/ipv6_source.txt")
             check(err)
             current, currentCount, err := loadCurrent("testdata/cn.mmdb")
             check(err)
@@ -312,18 +325,32 @@ jobs:
             sourceBuilder.AddSet(source6)
             source, err := sourceBuilder.IPSet()
             check(err)
+            mainlandBuilder := new(netipx.IPSetBuilder)
+            mainlandBuilder.AddSet(mainland4)
+            mainlandBuilder.AddSet(mainland6)
+            mainlandSource, err := mainlandBuilder.IPSet()
+            check(err)
 
             added := difference(source, current)
+            mainlandAdded := difference(mainlandSource, current)
             missing := difference(current, source)
             ipapiOther := difference(ipapiAll, ipapiCN)
             addedUncovered := difference(added, ipapiAll)
             addedOther := difference(difference(added, ipapiCN), addedUncovered)
             addedConfirmedCN := difference(difference(added, ipapiOther), addedUncovered)
+            mainlandUncovered := difference(mainlandAdded, ipapiAll)
+            mainlandOther := difference(difference(mainlandAdded, ipapiCN), mainlandUncovered)
+            mainlandConfirmedCN := difference(difference(mainlandAdded, ipapiOther), mainlandUncovered)
 
             fmt.Printf("ip2region 原始 CN 记录：IPv4=%d，IPv6=%d\n", raw4, raw6)
             fmt.Printf("当前 cn.mmdb CN 记录：%d\n", currentCount)
             fmt.Printf("ipapi.is 总记录：%d\n", ipapiCount)
-            stats("ip2region 合并后", source)
+            stats("ip2region CN（包含港澳台标签）", source)
+            stats("ip2region 大陆候选（按省份字段排除港澳台）", mainlandSource)
+            stats("大陆候选新增（当前库没有）", mainlandAdded)
+            stats("大陆候选新增中 ipapi.is 标记为 CN", mainlandConfirmedCN)
+            stats("大陆候选新增中 ipapi.is 标记为非 CN", mainlandOther)
+            stats("大陆候选新增中 ipapi.is 未覆盖", mainlandUncovered)
             stats("新增（源有、当前没有）", added)
             stats("当前独有（源没有）", missing)
             stats("新增中 ipapi.is 标记为 CN（WHOIS）", addedConfirmedCN)
