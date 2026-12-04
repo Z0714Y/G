@@ -794,14 +794,18 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   if len(cnPrefixes) == 0 {
     return errors.New("no CN prefixes remain after private exclusions")
   }
+  count4, count6 := 0, 0
   has4, has6 := false, false
   for _, pfx := range cnPrefixes {
     if pfx.Addr().Is4() {
+      count4++
       has4 = true
     } else if pfx.Addr().Is6() {
+      count6++
       has6 = true
     }
   }
+  fmt.Printf("CN merged: IPv4=%d, IPv6=%d, Total=%d\\n", count4, count6, len(cnPrefixes))
   if !has4 || !has6 {
     return fmt.Errorf("CN prefixes must include IPv4 and IPv6: IPv4=%t, IPv6=%t", has4, has6)
   }
