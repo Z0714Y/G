@@ -27,7 +27,7 @@
       "database": "cn",
       "type": "apnic",
       "action": "add",
-      "enabled": true,
+      "enabled": false,
       "args": {
         "mark": "APNIC",
         "uri": "https://ftp.apnic.net/pub/stats/apnic/delegated-apnic-latest"
