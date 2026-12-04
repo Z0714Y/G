@@ -169,43 +169,7 @@ func readGeoIPConfig() (map[string]any, error) {
   if !ok || len(inputs) == 0 {
     return nil, errors.New("config.json: input must be a non-empty array")
   }
-  for i, raw := range inputs {
-    entry, ok := raw.(map[string]any)
-    if !ok {
-      return nil, fmt.Errorf("config.json: input %d must be an object", i)
-    }
-    database, _ := entry["database"].(string)
-    inputType, _ := entry["type"].(string)
-    action, _ := entry["action"].(string)
-    if _, ok := entry["enabled"].(bool); !ok {
-      return nil, fmt.Errorf("config.json: input %d enabled must be a boolean", i)
-    }
-    valid := false
-    switch database {
-    case "cn":
-      valid = inputType == "maxmindCountryMMDB" && action == "use" ||
-        inputType == "maxmindGeoLite2CountryCSV" && action == "add" ||
-        inputType == "text" && action == "add" ||
-        inputType == "apnic" && action == "add" ||
-        inputType == "private" && action == "add"
-    case "asn":
-      valid = inputType == "maxmindMMDB" && action == "copy"
-    }
-    if !valid {
-      return nil, fmt.Errorf("config.json: input %d has an unsupported database, type, or action", i)
-    }
-    if inputType != "private" {
-      if _, ok := entry["args"].(map[string]any); !ok {
-        return nil, fmt.Errorf("config.json: input %d args must be an object", i)
-      }
-    }
-  }
-  if _, err := validateOutputConfig(config, "cn"); err != nil {
-    return nil, err
-  }
-  if _, err := validateOutputConfig(config, "asn"); err != nil {
-    return nil, err
-  }
+  // 输入和输出配置由各自数据库构建函数独立校验，避免 CN 配置错误阻断 ASN，反之亦然。
   return config, nil
 }
 
@@ -229,73 +193,100 @@ func cnBuild(config map[string]any) databaseResult {
   cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
-    if !ok { return fail(fmt.Errorf("config input %d is invalid", i)) }
-    database, _ := entry["database"].(string)
-    if database == "asn" {
+    if !ok {
+      fmt.Fprintf(os.Stderr, "CN config input %d skipped: entry is not an object\n", i)
       continue
     }
+    database, _ := entry["database"].(string)
     if database != "cn" {
-      return fail(fmt.Errorf("config input %d: database must be cn or asn", i))
+      continue
     }
     enabled, ok := entry["enabled"].(bool)
-    if !ok { return fail(fmt.Errorf("config input %d: enabled must be a boolean", i)) }
+    if !ok {
+      fmt.Fprintf(os.Stderr, "CN config input %d skipped: enabled must be a boolean\n", i)
+      continue
+    }
     if !enabled {
-      switch entry["type"] {
-      case "maxmindCountryMMDB", "text", "apnic", "maxmindGeoLite2CountryCSV", "private":
-      default:
-        return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
-      }
       continue
     }
     hasEnabledInput = true
+    inputType, _ := entry["type"].(string)
+    action, _ := entry["action"].(string)
     args, _ := entry["args"].(map[string]any)
-    switch entry["type"] {
+    if args == nil && inputType != "private" {
+      fmt.Fprintf(os.Stderr, "CN config input %d skipped: args must be an object\n", i)
+      continue
+    }
+    switch inputType {
     case "maxmindCountryMMDB":
-      if entry["action"] != "use" {
-        return fail(errors.New("MaxMind Country MMDB input action must be use"))
+      if action != "use" {
+        fmt.Fprintf(os.Stderr, "CN Country MMDB config skipped: action must be use\n")
+        continue
       }
       if hasCountryDB {
-        return fail(errors.New("config.json: duplicate CN Country MMDB input"))
+        fmt.Fprintln(os.Stderr, "CN duplicate Country MMDB input skipped")
+        continue
       }
       cnDB, _ = args["path"].(string)
       cnURL, _ = args["url"].(string)
       if cnDB == "" {
-        return fail(errors.New("config.json: CN Country MMDB path is required"))
+        fmt.Fprintln(os.Stderr, "CN Country MMDB config skipped: path is missing")
+        continue
       }
       hasCountryDB = true
     case "maxmindGeoLite2CountryCSV":
-      if entry["action"] != "add" { return fail(errors.New("MaxMind CSV input action must be add")) }
+      if action != "add" {
+        fmt.Fprintln(os.Stderr, "CN CSV config skipped: action must be add")
+        continue
+      }
       if hasCSV {
-        return fail(errors.New("config.json: duplicate CN CSV input"))
+        fmt.Fprintln(os.Stderr, "CN duplicate CSV input skipped")
+        continue
+      }
+      archive, _ := args["archive"].(string)
+      if archive == "" {
+        fmt.Fprintln(os.Stderr, "CN CSV config skipped: archive path is missing")
+        continue
       }
       hasCSV = true
-      csvArchive, _ = args["archive"].(string)
+      csvArchive = archive
       csvURL, _ = args["url"].(string)
       for n, key := range []string{"country", "ipv4", "ipv6"} {
-        if value, ok := args[key].(string); ok && value != "" { paths[n] = value }
+        if value, ok := args[key].(string); ok && value != "" {
+          paths[n] = value
+        }
       }
     case "text", "apnic":
-      if entry["action"] != "add" { return fail(fmt.Errorf("%s input action must be add", entry["type"])) }
+      if action != "add" {
+        fmt.Fprintf(os.Stderr, "CN source config %d skipped: action must be add\n", i)
+        continue
+      }
       uri, _ := args["uri"].(string)
       family, _ := args["onlyIPType"].(string)
       uri = strings.TrimSpace(uri)
-      if uri == "" || entry["type"] == "text" && family != "ipv4" && family != "ipv6" {
-        return fail(fmt.Errorf("config input %d: source uri or IP family is invalid", i))
+      if uri == "" || inputType == "text" && family != "ipv4" && family != "ipv6" {
+        fmt.Fprintf(os.Stderr, "CN source config %d skipped: source URI or IP family is invalid\n", i)
+        continue
       }
-      key := entry["type"].(string) + "\x00" + family + "\x00" + uri
+      key := inputType + "\x00" + family + "\x00" + uri
       if _, exists := seenTextSources[key]; exists {
+        fmt.Fprintf(os.Stderr, "CN duplicate source config %d skipped\n", i)
         continue
       }
       seenTextSources[key] = struct{}{}
       texts = append(texts, entry)
     case "private":
-      if entry["action"] != "add" { return fail(errors.New("private input action must be add")) }
+      if action != "add" {
+        fmt.Fprintln(os.Stderr, "CN PRIVATE config skipped: action must be add")
+        continue
+      }
       if hasPriv {
-        return fail(errors.New("config.json: duplicate PRIVATE input"))
+        fmt.Fprintln(os.Stderr, "CN duplicate PRIVATE input skipped")
+        continue
       }
       hasPriv = true
     default:
-      return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
+      fmt.Fprintf(os.Stderr, "CN unsupported input type %q skipped\n", inputType)
     }
   }
   if !hasEnabledInput {
@@ -434,42 +425,47 @@ type databaseOutput struct {
 
 // validateOutputConfig 按数据库标识读取输出配置，并限制输出位置和文件名。
 func validateOutputConfig(config map[string]any, database string) (databaseOutput, error) {
-  outputs, ok := config["output"].([]any)
-  if !ok || len(outputs) != 2 {
-    return databaseOutput{}, errors.New("config.json: exactly two database outputs are required")
-  }
   expected := map[string]string{"cn":"cn.mmdb", "asn":"asn.mmdb"}
-  if expected[database] == "" {
+  filename := expected[database]
+  if filename == "" {
     return databaseOutput{}, fmt.Errorf("unsupported database %q", database)
   }
-  seen := make(map[string]bool, len(expected))
-  for _, raw := range outputs {
+  outputs, ok := config["output"].([]any)
+  if !ok {
+    return databaseOutput{}, errors.New("config.json: output must be an array")
+  }
+  found := false
+  for i, raw := range outputs {
     entry, ok := raw.(map[string]any)
-    if !ok || entry["type"] != "maxmindMMDB" || entry["action"] != "output" {
-      return databaseOutput{}, errors.New("config.json: each output must be maxmindMMDB")
+    if !ok {
+      fmt.Fprintf(os.Stderr, "%s unrelated output config %d ignored: entry is not an object\n", strings.ToUpper(database), i)
+      continue
     }
     name, _ := entry["database"].(string)
-    if expected[name] == "" {
-      return databaseOutput{}, fmt.Errorf("config.json: invalid output database %q", name)
+    if name != database {
+      continue
     }
-    if seen[name] {
-      return databaseOutput{}, fmt.Errorf("config.json: duplicate %s output", name)
+    if found {
+      return databaseOutput{}, fmt.Errorf("config.json: duplicate %s output", database)
     }
-    seen[name] = true
+    found = true
+    if entry["type"] != "maxmindMMDB" || entry["action"] != "output" {
+      return databaseOutput{}, fmt.Errorf("config.json: %s output must be maxmindMMDB output", database)
+    }
     args, ok := entry["args"].(map[string]any)
     if !ok {
-      return databaseOutput{}, fmt.Errorf("config.json: %s output args are required", name)
+      return databaseOutput{}, fmt.Errorf("config.json: %s output args are required", database)
     }
     dir, _ := args["outputDir"].(string)
     file, _ := args["outputName"].(string)
-    if filepath.Clean(dir) != "output" || file != expected[name] {
-      return databaseOutput{}, fmt.Errorf("config.json: %s output must target output/%s", name, expected[name])
+    if filepath.Clean(dir) != "output" || file != filename {
+      return databaseOutput{}, fmt.Errorf("config.json: %s output must target output/%s", database, filename)
     }
   }
-  if !seen["cn"] || !seen["asn"] {
-    return databaseOutput{}, errors.New("config.json: both cn and asn outputs are required")
+  if !found {
+    return databaseOutput{}, fmt.Errorf("config.json: missing %s output", database)
   }
-  return databaseOutput{OutputDir:"./output", OutputName:expected[database]}, nil
+  return databaseOutput{OutputDir:"./output", OutputName:filename}, nil
 }
 
 // --- MaxMind CSV 与 IP 网段解析 ---
