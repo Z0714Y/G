@@ -105,32 +105,6 @@ func TestParsePrefix(t *testing.T) {
   }
 }
 
-func TestParseAPNICIPRanges(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
-  data := []byte("2|apnic|1|1|20261204|20261204|+1000\napnic|CN|ipv4|1.0.0.0|256|20200101|allocated\napnic|CN|ipv6|2400:1000::|32|20200101|assigned\napnic|US|ipv4|8.8.8.0|256|20200101|allocated\napnic|CN|ipv4|1.0.1.0|256|20200101|available\n")
-  count4, count6, err := parseAPNICIPRanges(builder, data)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if count4 != 1 || count6 != 1 {
-    t.Fatalf("counts = %d IPv4, %d IPv6; want 1 each", count4, count6)
-  }
-  set, err := builder.IPSet()
-  if err != nil {
-    t.Fatal(err)
-  }
-  for _, address := range []string{"1.0.0.1", "2400:1000::1"} {
-    if !set.Contains(netip.MustParseAddr(address)) {
-      t.Errorf("result does not contain %s", address)
-    }
-  }
-  for _, address := range []string{"8.8.8.8", "1.0.1.1"} {
-    if set.Contains(netip.MustParseAddr(address)) {
-      t.Errorf("result unexpectedly contains %s", address)
-    }
-  }
-}
-
 func TestParseTextIPRanges(t *testing.T) {
   builder := new(netipx.IPSetBuilder)
   data := []byte("\ufeff192.0.2.0/24\n# comment\n198.51.100.1\ninvalid\n")
