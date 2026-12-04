@@ -301,9 +301,6 @@ func cnBuild(config map[string]any) databaseResult {
   if !hasEnabledInput {
     return databaseResult{Disabled:true}
   }
-  if !hasCountryDB || cnDB == "" {
-    return fail(errors.New("config.json: CN Country MMDB input is required"))
-  }
   if !hasCSV && len(texts) == 0 {
     return fail(errors.New("config.json has no enabled CN data sources"))
   }
@@ -314,11 +311,21 @@ func cnBuild(config map[string]any) databaseResult {
   if err != nil {
     return fail(err)
   }
-  if cnURL != "" {
-    if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
-      return fail(fmt.Errorf("Country.mmdb download: %w", err))
+  // Country.mmdb 仅作为国家记录模板，不再是 CN 网段构建的硬性依赖。
+  // 下载或校验失败时清空路径，避免误用目录中残留的旧文件。
+  if hasCountryDB && cnDB != "" {
+    if cnURL != "" {
+      if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
+        fmt.Fprintf(os.Stderr, "CN Country MMDB skipped: download failed: %v\n", err)
+        cnDB = ""
+      }
+    } else if err := validateCountryMMDB(cnDB); err != nil {
+      fmt.Fprintf(os.Stderr, "CN Country MMDB skipped: validation failed: %v\n", err)
+      cnDB = ""
     }
-  } else if err := validateCountryMMDB(cnDB); err != nil {    return fail(fmt.Errorf("Country.mmdb: %w", err))
+  } else {
+    fmt.Fprintln(os.Stderr, "CN Country MMDB skipped: no usable template configured")
+    cnDB = ""
   }
   if hasCSV {
     var csvErr error
@@ -753,12 +760,26 @@ func writerPrivateIPSet() (*netipx.IPSet, error) {
 // --- CN MMDB 写入与校验 ---
 // buildCNDatabase 将已完成 PRIVATE 排除处理的 CN 网段写入 MMDB，并追加 PRIVATE 分类。
 func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
-  source, err := maxminddb.Open(sourcePath)
-  if err != nil { return err }
-  defer source.Close()
-  epoch := int64(source.Metadata.BuildEpoch)
-  record, err := findChinaRecord(source)
-  if err != nil { return err }
+  // 默认使用内置 CN 记录和当前时间；有效的 Country.mmdb 可覆盖这两个默认值。
+  epoch := time.Now().Unix()
+  record := fallbackChinaRecord()
+  if sourcePath != "" {
+    source, err := maxminddb.Open(sourcePath)
+    if err != nil {
+      fmt.Fprintf(os.Stderr, "CN Country MMDB template ignored: %v\n", err)
+    } else {
+      epoch = int64(source.Metadata.BuildEpoch)
+      sourceRecord, recordErr := findChinaRecord(source)
+      closeErr := source.Close()
+      if recordErr != nil {
+        fmt.Fprintf(os.Stderr, "CN Country MMDB CN record ignored: %v\n", recordErr)
+      } else if closeErr != nil {
+        fmt.Fprintf(os.Stderr, "CN Country MMDB close warning: %v\n", closeErr)
+      } else {
+        record = sourceRecord
+      }
+    }
+  }
 
   var privateSet *netipx.IPSet
   if includePrivate {
@@ -812,6 +833,27 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   if closeErr != nil { return closeErr }
   if err := os.Rename(temp, out); err != nil { return err }
   return nil
+}
+
+func fallbackChinaRecord() mmdbtype.Map {
+  country := mmdbtype.Map{
+    "names": mmdbtype.Map{
+      "en": mmdbtype.String("China"),
+      "zh-CN": mmdbtype.String("中国"),
+    },
+    "iso_code": mmdbtype.String("CN"),
+  }
+  return mmdbtype.Map{
+    "continent": mmdbtype.Map{
+      "code": mmdbtype.String("AS"),
+      "names": mmdbtype.Map{
+        "en": mmdbtype.String("Asia"),
+        "zh-CN": mmdbtype.String("亚洲"),
+      },
+    },
+    "country": country,
+    "registered_country": country,
+  }
 }
 
 func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
