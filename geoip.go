@@ -189,7 +189,7 @@ func cnBuild(config map[string]any) databaseResult {
   texts := make([]map[string]any, 0, len(inputs))
   seenTextSources := make(map[string]struct{}, len(inputs))
   hasCSV, hasPriv, hasCountryDB := false, false, false
-  hasEnabledInput := false
+  hasEnabledInput, hasInvalidEnabled := false, false
   cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
@@ -203,6 +203,7 @@ func cnBuild(config map[string]any) databaseResult {
     }
     enabled, ok := entry["enabled"].(bool)
     if !ok {
+      hasInvalidEnabled = true
       fmt.Fprintf(os.Stderr, "CN config input %d skipped: enabled must be a boolean\n", i)
       continue
     }
@@ -290,6 +291,9 @@ func cnBuild(config map[string]any) databaseResult {
     }
   }
   if !hasEnabledInput {
+    if hasInvalidEnabled {
+      return fail(errors.New("CN inputs are invalid; enabled state cannot be determined"))
+    }
     return databaseResult{Disabled:true}
   }
   if !hasCSV && len(texts) == 0 {
