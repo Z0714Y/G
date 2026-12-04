@@ -8,6 +8,20 @@ import (
   "go4.org/netipx"
 )
 
+func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
+  builder := new(netipx.IPSetBuilder)
+  builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
+  builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+
+  output := t.TempDir() + "/cn.mmdb"
+  if err := buildCNDatabase("", output, builder, false); err != nil {
+    t.Fatalf("buildCNDatabase without Country.mmdb: %v", err)
+  }
+  if err := validateCNDatabase(output, false); err != nil {
+    t.Fatalf("validateCNDatabase without Country.mmdb: %v", err)
+  }
+}
+
 func TestParsePrefix(t *testing.T) {
   tests := []struct {
     input string
