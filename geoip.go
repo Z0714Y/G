@@ -1441,7 +1441,9 @@ func publish(result buildResult, forceUpdate bool) error {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
       if err != nil {
-        return err
+        // 单个历史数据库读取失败时，不阻止发布本次成功构建的另一个数据库。
+        fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
+        continue
       }
       if found {
         oldHashes[name] = sha256Bytes(data)
@@ -1493,9 +1495,7 @@ func publish(result buildResult, forceUpdate bool) error {
   }
   shouldCommit := len(commitDatabases) > 0
   forceSnapshot := forceUpdate && len(commitDatabases) == 2
-  if forceUpdate && !forceSnapshot {
-    return errors.New("force update requires a complete CN and ASN snapshot; mmdb branch was not changed")
-  }
+  // 即使本次只有一个数据库构建成功，也发布该数据库；完整快照仅在两库数据齐全时生成。
   if shouldCommit {
     commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, commitDatabases)
     if err != nil {
