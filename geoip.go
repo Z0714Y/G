@@ -72,7 +72,7 @@ const (
   maxPrivateSourceBytes = 256 * 1024 * 1024
   maxArchiveEntryBytes = 256 * 1024 * 1024
   maxArchiveBytes = 512 * 1024 * 1024
-  maxDatabaseBytes = 64 * 1024 * 1024
+  maxDatabaseBytes = 70 * 1024 * 1024
   maxHTTPAttempts = 3
   maxSourceWorkers = 4
   minCNSourceCount = 2
