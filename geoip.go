@@ -1026,7 +1026,9 @@ func asnBuild(config map[string]any) databaseResult {
   for i, raw := range inputs {
     entry, ok := raw.(map[string]any)
     if !ok {
-      return fail(fmt.Errorf("config input %d is invalid", i))
+      // 无法归属到 ASN 的损坏配置项不应阻止 ASN 以外的数据库，也不阻止后续 ASN 项。
+      fmt.Fprintf(os.Stderr, "ASN config input %d skipped: entry is not an object\n", i)
+      continue
     }
     database, _ := entry["database"].(string)
     if database != "asn" {
