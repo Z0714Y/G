@@ -1467,10 +1467,13 @@ func publish(result buildResult, forceUpdate bool) error {
     }
     data, err := os.ReadFile(item.Path)
     if err != nil {
-      return err
+      // 单个构建产物读取失败时，仍继续处理另一个数据库。
+      fmt.Fprintf(os.Stderr, "publication skipped for %s: cannot read build output: %v\n", name, err)
+      continue
     }
     if sha256Bytes(data) != item.SHA256 {
-      return fmt.Errorf("%s changed after validation", name)
+      fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\n", name)
+      continue
     }
     changed[name] = item.SHA256 != oldHashes[name]
     shouldPublish[name] = forceUpdate || changed[name]
