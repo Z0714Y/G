@@ -896,6 +896,11 @@ func openValidatedMMDB(path, databaseType string) (*maxminddb.Reader, error) {
 }
 
 func validateCNDatabase(path string, includePrivate bool) error {
+  return validateCNDatabaseMode(path, &includePrivate)
+}
+
+// validateCNDatabaseMode 支持严格校验 PRIVATE 状态，或接受完整/不含 PRIVATE 的历史数据库。
+func validateCNDatabaseMode(path string, includePrivate *bool) error {
   reader, err := openValidatedMMDB(path, "GeoLite2-Country")
   if err != nil {
     return err
@@ -905,7 +910,9 @@ func validateCNDatabase(path string, includePrivate bool) error {
   hasPriv4, hasPriv6 := false, false
   for network := range reader.Networks() {
     var record geoip2.Country
-    if err := network.Decode(&record); err != nil { return err }
+    if err := network.Decode(&record); err != nil {
+      return err
+    }
     code := strings.ToUpper(record.Country.ISOCode)
     isIPv4, isIPv6 := network.Prefix().Addr().Is4(), network.Prefix().Addr().Is6()
     switch code {
@@ -920,8 +927,12 @@ func validateCNDatabase(path string, includePrivate bool) error {
       return fmt.Errorf("unexpected country code %q in CN MMDB", code)
     }
   }
-  if !hasCN || !has4 || !has6 || includePrivate && (!hasPriv4 || !hasPriv6) || !includePrivate && (hasPriv4 || hasPriv6) {
-    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, IPv4=%t, IPv6=%t, PRIVATE IPv4=%t, PRIVATE IPv6=%t, expected PRIVATE=%t", hasCN, has4, has6, hasPriv4, hasPriv6, includePrivate)
+  invalidPrivate := hasPriv4 != hasPriv6
+  if includePrivate != nil {
+    invalidPrivate = invalidPrivate || *includePrivate && (!hasPriv4 || !hasPriv6) || !*includePrivate && (hasPriv4 || hasPriv6)
+  }
+  if !hasCN || !has4 || !has6 || invalidPrivate {
+    return fmt.Errorf("CN MMDB records are incomplete: CN=%t, IPv4=%t, IPv6=%t, PRIVATE IPv4=%t, PRIVATE IPv6=%t", hasCN, has4, has6, hasPriv4, hasPriv6)
   }
   return nil
 }
@@ -2044,10 +2055,7 @@ func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
 func validateDatabaseFile(name, path string) error {
   switch name {
   case "cn.mmdb":
-    if err := validateCNDatabase(path, false); err == nil {
-      return nil
-    }
-    return validateCNDatabase(path, true)
+    return validateCNDatabaseMode(path, nil)
   case "asn.mmdb":
     return validateASNDatabase(path)
   default:
