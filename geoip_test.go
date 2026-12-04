@@ -70,6 +70,26 @@ func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
   }
 }
 
+func TestValidateCNDatabaseModeAcceptsHistoricalPrivateVariants(t *testing.T) {
+  for _, includePrivate := range []bool{false, true} {
+    t.Run(map[bool]string{false: "without-private", true: "with-private"}[includePrivate], func(t *testing.T) {
+      builder := new(netipx.IPSetBuilder)
+      builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
+      builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+      path := t.TempDir() + "/cn.mmdb"
+      if err := buildCNDatabase("", path, builder, includePrivate); err != nil {
+        t.Fatal(err)
+      }
+      if err := validateCNDatabaseMode(path, nil); err != nil {
+        t.Fatalf("historical database validation failed: %v", err)
+      }
+      if err := validateCNDatabase(path, !includePrivate); err == nil {
+        t.Fatal("strict validation accepted the wrong PRIVATE state")
+      }
+    })
+  }
+}
+
 func TestParsePrefix(t *testing.T) {
   tests := []struct {
     input string
