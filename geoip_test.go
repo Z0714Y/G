@@ -8,6 +8,54 @@ import (
   "go4.org/netipx"
 )
 
+func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
+  config := map[string]any{
+    "output": []any{
+      map[string]any{
+        "database": "cn",
+        "type": "maxmindMMDB",
+        "action": "output",
+        "args": map[string]any{"outputDir": "./output", "outputName": "cn.mmdb"},
+      },
+      map[string]any{
+        "database": "asn",
+        "type": "invalid",
+        "action": "output",
+        "args": map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
+      },
+    },
+  }
+
+  if _, err := validateOutputConfig(config, "cn"); err != nil {
+    t.Fatalf("valid CN output was blocked by invalid ASN output: %v", err)
+  }
+  if _, err := validateOutputConfig(config, "asn"); err == nil {
+    t.Fatal("invalid ASN output unexpectedly passed validation")
+  }
+
+  config["output"] = []any{
+    map[string]any{
+      "database": "cn",
+      "type": "invalid",
+      "action": "output",
+      "args": map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
+    },
+    map[string]any{
+      "database": "asn",
+      "type": "maxmindMMDB",
+      "action": "output",
+      "args": map[string]any{"outputDir": "./output", "outputName": "asn.mmdb"},
+    },
+  }
+
+  if _, err := validateOutputConfig(config, "asn"); err != nil {
+    t.Fatalf("valid ASN output was blocked by invalid CN output: %v", err)
+  }
+  if _, err := validateOutputConfig(config, "cn"); err == nil {
+    t.Fatal("invalid CN output unexpectedly passed validation")
+  }
+}
+
 func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
   builder := new(netipx.IPSetBuilder)
   builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
