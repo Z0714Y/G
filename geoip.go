@@ -2005,8 +2005,8 @@ func branchSHA(repo string) (string, bool, error) {
 }
 
 func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
-  url := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
-  data, status, err := fetchHTTP(url, "", nil, maxDatabaseBytes)
+  sourceURL := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
+  data, status, err := fetchHTTP(sourceURL, "", nil, maxDatabaseBytes)
   if err != nil {
     return nil, false, err
   }
@@ -2019,7 +2019,40 @@ func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
   if len(data) == 0 {
     return nil, false, fmt.Errorf("current %s is empty", name)
   }
+
+  file, err := os.CreateTemp("", "geoip-previous-*.mmdb")
+  if err != nil {
+    return nil, false, err
+  }
+  path := file.Name()
+  defer os.Remove(path)
+  _, writeErr := file.Write(data)
+  closeErr := file.Close()
+  if writeErr != nil {
+    return nil, false, writeErr
+  }
+  if closeErr != nil {
+    return nil, false, closeErr
+  }
+  if err := validateDatabaseFile(name, path); err != nil {
+    return nil, false, fmt.Errorf("previous %s failed validation: %w", name, err)
+  }
   return data, true, nil
+}
+
+// validateDatabaseFile 验证历史数据库的类型、结构和必要记录。
+func validateDatabaseFile(name, path string) error {
+  switch name {
+  case "cn.mmdb":
+    if err := validateCNDatabase(path, false); err == nil {
+      return nil
+    }
+    return validateCNDatabase(path, true)
+  case "asn.mmdb":
+    return validateASNDatabase(path)
+  default:
+    return fmt.Errorf("unsupported database file %q", name)
+  }
 }
 
 // createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit。
