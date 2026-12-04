@@ -24,16 +24,6 @@
       "database": "cn"
     },
     {
-      "database": "cn",
-      "type": "apnic",
-      "action": "add",
-      "enabled": false,
-      "args": {
-        "mark": "APNIC",
-        "uri": "https://ftp.apnic.net/pub/stats/apnic/delegated-apnic-latest"
-      }
-    },
-    {
       "type": "text",
       "action": "add",
       "enabled": true,
