@@ -1,6 +1,6 @@
 module github.com/Z0714Y/GeoIP
 
-go 1.27.2
+go 1.27.4
 
 require (
 	github.com/maxmind/mmdbwriter v1.2.0
