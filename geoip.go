@@ -763,6 +763,7 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
   // 默认使用内置 CN 记录和当前时间；有效的 Country.mmdb 可覆盖这两个默认值。
   epoch := time.Now().Unix()
   record := fallbackChinaRecord()
+  var err error
   if sourcePath != "" {
     source, err := maxminddb.Open(sourcePath)
     if err != nil {
