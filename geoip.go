@@ -805,7 +805,7 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
       has6 = true
     }
   }
-  fmt.Printf("CN merged: IPv4=%d, IPv6=%d, Total=%d\\n", count4, count6, len(cnPrefixes))
+  fmt.Printf("CN merged: IPv4=%d, IPv6=%d, Total=%d\n", count4, count6, len(cnPrefixes))
   if !has4 || !has6 {
     return fmt.Errorf("CN prefixes must include IPv4 and IPv6: IPv4=%t, IPv6=%t", has4, has6)
   }
