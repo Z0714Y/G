@@ -399,6 +399,7 @@ func cnBuild(config map[string]any) databaseResult {
         fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err)
         continue
       }
+      fmt.Printf("CN source %s: IPv4=%d, IPv6=%d\n", name, count4, count6)
       if count4 > 0 {
         sourceCount4++
       }
