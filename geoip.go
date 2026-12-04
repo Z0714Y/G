@@ -186,6 +186,7 @@ func readGeoIPConfig() (map[string]any, error) {
       valid = inputType == "maxmindCountryMMDB" && action == "use" ||
         inputType == "maxmindGeoLite2CountryCSV" && action == "add" ||
         inputType == "text" && action == "add" ||
+        inputType == "apnic" && action == "add" ||
         inputType == "private" && action == "add"
     case "asn":
       valid = inputType == "maxmindMMDB" && action == "copy"
@@ -240,7 +241,7 @@ func cnBuild(config map[string]any) databaseResult {
     if !ok { return fail(fmt.Errorf("config input %d: enabled must be a boolean", i)) }
     if !enabled {
       switch entry["type"] {
-      case "maxmindCountryMMDB", "text", "maxmindGeoLite2CountryCSV", "private":
+      case "maxmindCountryMMDB", "text", "apnic", "maxmindGeoLite2CountryCSV", "private":
       default:
         return fail(fmt.Errorf("unsupported config input type %q", entry["type"]))
       }
@@ -273,15 +274,15 @@ func cnBuild(config map[string]any) databaseResult {
       for n, key := range []string{"country", "ipv4", "ipv6"} {
         if value, ok := args[key].(string); ok && value != "" { paths[n] = value }
       }
-    case "text":
-      if entry["action"] != "add" { return fail(errors.New("text input action must be add")) }
+    case "text", "apnic":
+      if entry["action"] != "add" { return fail(fmt.Errorf("%s input action must be add", entry["type"])) }
       uri, _ := args["uri"].(string)
       family, _ := args["onlyIPType"].(string)
       uri = strings.TrimSpace(uri)
-      if uri == "" || family != "ipv4" && family != "ipv6" {
-        return fail(fmt.Errorf("config input %d: text uri or onlyIPType is invalid", i))
+      if uri == "" || entry["type"] == "text" && family != "ipv4" && family != "ipv6" {
+        return fail(fmt.Errorf("config input %d: source uri or IP family is invalid", i))
       }
-      key := family + "\x00" + uri
+      key := entry["type"].(string) + "\x00" + family + "\x00" + uri
       if _, exists := seenTextSources[key]; exists {
         continue
       }
@@ -378,15 +379,28 @@ func cnBuild(config map[string]any) databaseResult {
         fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, fetched[offset].err)
         continue
       }
-      count, err := parseTextIPRanges(bld, fetched[offset].body, family)
+      var count4, count6 int
+      var err error
+      if entry["type"] == "apnic" {
+        count4, count6, err = parseAPNICIPRanges(bld, fetched[offset].body)
+      } else {
+        var count int
+        count, err = parseTextIPRanges(bld, fetched[offset].body, family)
+        if family == "ipv4" {
+          count4 = count
+        } else {
+          count6 = count
+        }
+      }
       fetched[offset].body = nil
       if err != nil {
         fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err)
         continue
       }
-      if family == "ipv4" && count > 0 {
+      if count4 > 0 {
         sourceCount4++
-      } else if family == "ipv6" && count > 0 {
+      }
+      if count6 > 0 {
         sourceCount6++
       }
     }
@@ -539,6 +553,75 @@ func parseMaxMindBlocksCSV(path, family string, countries map[string]string, bld
     count++
   }
   return count, nil
+}
+
+// parseAPNICIPRanges 解析 APNIC delegated 记录，只接纳 CN 的已分配和已委派网段。
+func parseAPNICIPRanges(bld *netipx.IPSetBuilder, data []byte) (int, int, error) {
+  source := new(netipx.IPSetBuilder)
+  valid4, valid6, invalid := 0, 0, 0
+  scanner := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})))
+  scanner.Buffer(make([]byte, 64*1024), 1<<20)
+  for scanner.Scan() {
+    line := strings.TrimSpace(scanner.Text())
+    if line == "" || strings.HasPrefix(line, "#") {
+      continue
+    }
+    fields := strings.Split(line, "|")
+    if len(fields) < 7 || fields[0] != "apnic" || fields[1] != "CN" {
+      continue
+    }
+    if fields[6] != "allocated" && fields[6] != "assigned" {
+      continue
+    }
+    switch fields[2] {
+    case "ipv4":
+      start, err := netip.ParseAddr(fields[3])
+      count, countErr := strconv.ParseUint(fields[4], 10, 32)
+      if err != nil || !start.Is4() || countErr != nil || count == 0 {
+        invalid++
+        continue
+      }
+      startBytes := start.As4()
+      startValue := uint64(startBytes[0])<<24 | uint64(startBytes[1])<<16 | uint64(startBytes[2])<<8 | uint64(startBytes[3])
+      endValue := startValue + count - 1
+      if endValue > 1<<32-1 {
+        invalid++
+        continue
+      }
+      endBytes := [4]byte{byte(endValue >> 24), byte(endValue >> 16), byte(endValue >> 8), byte(endValue)}
+      source.AddRange(netipx.IPRangeFrom(start, netip.AddrFrom4(endBytes)))
+      valid4++
+    case "ipv6":
+      prefix, err := netip.ParsePrefix(fields[3] + "/" + fields[4])
+      if err != nil || !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
+        invalid++
+        continue
+      }
+      prefix = prefix.Masked()
+      if prefix.Bits() < 16 {
+        invalid++
+        continue
+      }
+      source.AddPrefix(prefix)
+      valid6++
+    }
+  }
+  if err := scanner.Err(); err != nil {
+    return 0, 0, fmt.Errorf("read APNIC source: %w", err)
+  }
+  total := valid4 + valid6
+  if total == 0 {
+    return 0, 0, errors.New("no valid CN IPv4 or IPv6 allocations in APNIC source")
+  }
+  if invalid > 3 && invalid*20 > total {
+    return valid4, valid6, fmt.Errorf("too many invalid APNIC records: %d valid, %d invalid", total, invalid)
+  }
+  set, err := source.IPSet()
+  if err != nil {
+    return 0, 0, err
+  }
+  bld.AddSet(set)
+  return valid4, valid6, nil
 }
 
 // parseTextIPRanges 解析文本网段，并拒绝无效项比例过高的数据源。
