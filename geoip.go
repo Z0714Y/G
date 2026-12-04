@@ -265,7 +265,7 @@ func cnBuild(config map[string]any) databaseResult {
       uri, _ := args["uri"].(string)
       family, _ := args["onlyIPType"].(string)
       uri = strings.TrimSpace(uri)
-      if uri == "" || inputType == "text" && family != "ipv4" && family != "ipv6" {
+      if uri == "" || family != "ipv4" && family != "ipv6" {
         fmt.Fprintf(os.Stderr, "CN source config %d skipped: source URI or IP family is invalid\n", i)
         continue
       }
