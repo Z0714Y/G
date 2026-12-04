@@ -192,6 +192,18 @@ func TestArchiveEntrySizeAllowed(t *testing.T) {
   }
 }
 
+func TestValidateDatabaseFileRejectsCorruptHistory(t *testing.T) {
+  path := t.TempDir() + "/corrupt.mmdb"
+  if err := os.WriteFile(path, []byte("not an MMDB database"), 0600); err != nil {
+    t.Fatal(err)
+  }
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    if err := validateDatabaseFile(name, path); err == nil {
+      t.Errorf("validateDatabaseFile(%q) accepted corrupt data", name)
+    }
+  }
+}
+
 func TestOpenValidatedMMDBRejectsOversizedFile(t *testing.T) {
   file, err := os.CreateTemp(t.TempDir(), "oversized-*.mmdb")
   if err != nil {
