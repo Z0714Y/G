@@ -7,13 +7,10 @@
 | GeoIP | cn.mmdb | [下载](https://raw.githubusercontent.com/Z0714Y/GeoIP/mmdb/cn.mmdb) | [下载](https://cdn.jsdelivr.net/gh/Z0714Y/GeoIP@mmdb/cn.mmdb) |
 | ASN | asn.mmdb | [下载](https://raw.githubusercontent.com/Z0714Y/GeoIP/mmdb/asn.mmdb) | [下载](https://cdn.jsdelivr.net/gh/Z0714Y/GeoIP@mmdb/asn.mmdb) |
 
-### 许可证说明
+### 许可证
 
-- **项目代码和文档**：采用 [MIT License](LICENSE)，仅适用于由本项目维护者自行编写且有权授权的内容。
-- **GeoLite 数据**：来源于 [MaxMind GeoLite](https://www.maxmind.com/en/geolite2)，须遵守 [GeoLite EULA](https://www.maxmind.com/en/geolite/eula)，并保留规定的来源署名：
-  
-  > This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com.
+项目自有代码采用 MIT License。第三方 IP 数据及生成的数据库仍遵循各自来源的许可证和使用条款。
 
-- **其他 IP 数据**：由多个上游来源合并或转换生成，分别受各自许可证和使用条款约束。本项目的 MIT License 不会取代、覆盖或扩大第三方数据的授权范围。
+GeoLite 数据来源于 MaxMind，须遵守 [GeoLite EULA](https://www.maxmind.com/en/geolite/eula)，并保留以下署名：
 
-完整来源清单及许可边界见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+> This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com.
