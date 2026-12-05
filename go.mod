@@ -1,4 +1,4 @@
-module github.com/Z0714Y/GeoIP
+module github.com/Z0714Y/G
 
 go 1.27.4
 
