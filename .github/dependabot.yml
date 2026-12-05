@@ -6,7 +6,7 @@ updates:
       interval: "cron"
       cronjob: "0 3 * * *"
       timezone: "Asia/Shanghai"
-    open-pull-requests-limit: 20
+    open-pull-requests-limit: 5
     groups:
       minor-and-patch:
         update-types:
@@ -21,7 +21,7 @@ updates:
       interval: "cron"
       cronjob: "0 3 * * *"
       timezone: "Asia/Shanghai"
-    open-pull-requests-limit: 20
+    open-pull-requests-limit: 5
     groups:
       minor-and-patch:
         update-types:
