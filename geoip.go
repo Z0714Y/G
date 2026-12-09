@@ -1436,11 +1436,15 @@ func publish(result buildResult, forceUpdate bool) error {
   for name, data := range successful {
     snapshot[name] = data
   }
+  snapshotComplete := snapshot["cn.mmdb"] != nil && snapshot["asn.mmdb"] != nil
   changedAny := false
   for _, value := range changed {
     changedAny = changedAny || value
   }
-  shouldCommit := forceUpdate && len(snapshot) > 0 || changedAny
+  shouldCommit := snapshotComplete && (forceUpdate || changedAny)
+  if !snapshotComplete {
+    fmt.Fprintln(os.Stderr, "mmdb branch update skipped: snapshot must contain both cn.mmdb and asn.mmdb")
+  }
   if oldReadFailed {
     shouldCommit = false
     fmt.Fprintln(os.Stderr, "mmdb branch update skipped: previous database could not be read safely")
@@ -1503,6 +1507,8 @@ func publish(result buildResult, forceUpdate bool) error {
         branchStatus = "queued for force-push"
       } else if oldReadFailed {
         branchStatus = "skipped: previous database read failed"
+      } else if !snapshotComplete {
+        branchStatus = "skipped: incomplete database snapshot"
       }
       fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- mmdb branch: %s\n", forceUpdate, branchStatus)
       fmt.Fprintf(file, "- GitHub Release: %s\n", releaseStatus)
