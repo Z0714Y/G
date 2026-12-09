@@ -1435,7 +1435,7 @@ func publish(result buildResult, forceUpdate bool) error {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
       if err != nil {
-        fmt.Fprintf(os.Stderr, "previous %s skipped: %v\\n", name, err)
+        fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
         continue
       }
       if found {
@@ -1459,17 +1459,17 @@ func publish(result buildResult, forceUpdate bool) error {
     }
     data, err := os.ReadFile(item.Path)
     if err != nil {
-      fmt.Fprintf(os.Stderr, "publication skipped for %s: cannot read build output: %v\\n", name, err)
+      fmt.Fprintf(os.Stderr, "publication skipped for %s: cannot read build output: %v\n", name, err)
       continue
     }
     if sha256Bytes(data) != item.SHA256 {
-      fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\\n", name)
+      fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\n", name)
       continue
     }
     if name == "cn.mmdb" && len(oldDatabases[name]) > 0 {
       previous, err := os.CreateTemp("", "geoip-previous-cn-*.mmdb")
       if err != nil {
-        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: %v\\n", err)
+        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: %v\n", err)
         continue
       }
       previousPath := previous.Name()
@@ -1484,11 +1484,11 @@ func publish(result buildResult, forceUpdate bool) error {
       os.Remove(previousPath)
       new4, new6, newErr := cnAddressCounts(item.Path)
       if oldErr != nil || newErr != nil {
-        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: previous=%v current=%v\\n", oldErr, newErr)
+        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: previous=%v current=%v\n", oldErr, newErr)
         continue
       }
       if coverageDropped(new4, old4) || coverageDropped(new6, old6) {
-        fmt.Fprintf(os.Stderr, "CN build rejected: address coverage dropped by more than 20%% (IPv4 %s -> %s, IPv6 %s -> %s)\\n", old4, new4, old6, new6)
+        fmt.Fprintf(os.Stderr, "CN build rejected: address coverage dropped by more than 20%% (IPv4 %s -> %s, IPv6 %s -> %s)\n", old4, new4, old6, new6)
         continue
       }
     }
@@ -1530,7 +1530,7 @@ func publish(result buildResult, forceUpdate bool) error {
       if err != nil {
         return err
       }
-      _, writeErr := fmt.Fprintf(file, "MMDB_PUBLISH=true\\nRELEASE_PUBLISH=true\\nCN_REBUILT=%t\\nASN_REBUILT=%t\\n", rebuilt["cn.mmdb"], rebuilt["asn.mmdb"])
+      _, writeErr := fmt.Fprintf(file, "MMDB_PUBLISH=true\nRELEASE_PUBLISH=true\nCN_REBUILT=%t\nASN_REBUILT=%t\n", rebuilt["cn.mmdb"], rebuilt["asn.mmdb"])
       closeErr := file.Close()
       if writeErr != nil {
         return writeErr
@@ -1554,8 +1554,8 @@ func publish(result buildResult, forceUpdate bool) error {
   if summaryPath != "" {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
     if err == nil {
-      fmt.Fprintf(file, "\\n## Publication\\n\\n- Force update: %t\\n- mmdb branch: %s\\n", forceUpdate, branchStatus)
-      fmt.Fprintf(file, "- GitHub Release: %s\\n", releaseStatus)
+      fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- mmdb branch: %s\n", forceUpdate, branchStatus)
+      fmt.Fprintf(file, "- GitHub Release: %s\n", releaseStatus)
       file.Close()
     }
   }
@@ -1594,9 +1594,9 @@ func publishReleaseOnly() error {
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
     if file, openErr := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644); openErr == nil {
-      fmt.Fprintf(file, "\\n## GitHub Release\\n\\n- Status: %s\\n", status)
+      fmt.Fprintf(file, "\n## GitHub Release\n\n- Status: %s\n", status)
       if err != nil {
-        fmt.Fprintf(file, "- Error: %s\\n", err)
+        fmt.Fprintf(file, "- Error: %s\n", err)
       }
       file.Close()
     }
