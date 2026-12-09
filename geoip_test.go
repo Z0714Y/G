@@ -4,6 +4,7 @@ import (
   "net/netip"
   "os"
   "testing"
+  "time"
 
   "go4.org/netipx"
 )
@@ -315,5 +316,41 @@ func TestWriterPrivateIPSetExcludesAliasedNetworks(t *testing.T) {
   }
   if !set.Contains(netip.MustParseAddr("2001:2::1")) {
     t.Fatal("non-aliased special-purpose range was unexpectedly removed")
+  }
+}
+
+
+func TestNextReleaseTagUsesDateTimeAndTotal(t *testing.T) {
+  releases := []githubRelease{
+    {TagName: "2026.12.08.58.1"},
+    {TagName: "2026.12.09.59.1"},
+    {TagName: "2026.12.10-09.08.07-60"},
+    {TagName: "2026.12.11-09.08.07-99", Draft: true},
+    {TagName: "2026.12.12-09.08.07-100", Prerelease: true},
+  }
+  now := time.Date(2026, 12, 9, 13, 25, 30, 0, time.FixedZone("CST", 8*60*60))
+  if got, want := nextReleaseTag(releases, now), "2026.12.09-13.25.30-61"; got != want {
+    t.Fatalf("nextReleaseTag() = %q, want %q", got, want)
+  }
+}
+
+func TestReleaseTagNumbersSupportsOldAndNewFormats(t *testing.T) {
+  tests := []struct {
+    tag   string
+    date  string
+    total int
+    valid bool
+  }{
+    {"2026.12.09-13.25.30-60", "2026.12.09", 60, true},
+    {"2026.12.09.59.1", "2026.12.09", 59, true},
+    {"2026.12.08.58", "2026.12.08", 58, true},
+    {"invalid-tag", "", 0, false},
+  }
+  for _, test := range tests {
+    date, total, _, valid := releaseTagNumbers(test.tag)
+    if date != test.date || total != test.total || valid != test.valid {
+      t.Errorf("releaseTagNumbers(%q) = (%q, %d, %t), want (%q, %d, %t)",
+        test.tag, date, total, valid, test.date, test.total, test.valid)
+    }
   }
 }
