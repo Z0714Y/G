@@ -6,7 +6,6 @@ import (
   "bufio"
   "bytes"
   "crypto/sha256"
-  "encoding/base64"
   "encoding/csv"
   "encoding/hex"
   "encoding/json"
@@ -1386,12 +1385,14 @@ func publish(result buildResult, forceUpdate bool) error {
 
   oldHashes := make(map[string]string, 2)
   oldDatabases := make(map[string][]byte, 2)
+  oldReadFailed := false
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
       if err != nil {
         // 单个历史数据库读取失败时，不阻止发布本次成功构建的另一个数据库。
         fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
+        oldReadFailed = true
         continue
       }
       if found {
@@ -1405,7 +1406,6 @@ func publish(result buildResult, forceUpdate bool) error {
     "cn.mmdb": result.CN,
     "asn.mmdb": result.ASN,
   }
-  shouldPublish := make(map[string]bool, 2)
   changed := make(map[string]bool, 2)
   successful := make(map[string][]byte, 2)
   rebuilt := make(map[string]bool, 2)
@@ -1425,52 +1425,57 @@ func publish(result buildResult, forceUpdate bool) error {
       continue
     }
     changed[name] = item.SHA256 != oldHashes[name]
-    shouldPublish[name] = forceUpdate || changed[name]
     successful[name] = data
     rebuilt[name] = true
   }
 
-  commitDatabases := make(map[string][]byte, 2)
-  if forceUpdate {
-    for name, data := range oldDatabases {
-      commitDatabases[name] = data
+  snapshot := make(map[string][]byte, 2)
+  for name, data := range oldDatabases {
+    snapshot[name] = data
+  }
+  for name, data := range successful {
+    snapshot[name] = data
+  }
+  changedAny := false
+  for _, value := range changed {
+    changedAny = changedAny || value
+  }
+  shouldCommit := forceUpdate && len(snapshot) > 0 || changedAny
+  forceSnapshot := forceUpdate && len(snapshot) == 2
+  if oldReadFailed {
+    shouldCommit = false
+    fmt.Fprintln(os.Stderr, "mmdb branch update skipped: previous database could not be read safely")
+  }
+  if shouldCommit {
+    if err := os.MkdirAll("publish", 0755); err != nil {
+      return err
     }
-    for name, data := range successful {
-      commitDatabases[name] = data
-    }
-  } else {
-    for name, data := range successful {
-      if changed[name] {
-        commitDatabases[name] = data
+    for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+      if err := os.Remove(filepath.Join("publish", name)); err != nil && !os.IsNotExist(err) {
+        return err
+      }
+      if data, ok := snapshot[name]; ok {
+        if err := os.WriteFile(filepath.Join("publish", name), data, 0644); err != nil {
+          return err
+        }
       }
     }
-  }
-  shouldCommit := len(commitDatabases) > 0
-  forceSnapshot := forceUpdate && len(commitDatabases) == 2
-  // 即使本次只有一个数据库构建成功，也发布该数据库；完整快照仅在两库数据齐全时生成。
-  if shouldCommit {
-    commitSHA, err := createDatabaseCommit(repo, branchSHA, branchExists, commitDatabases)
-    if err != nil {
-      return err
+    if len(snapshot) == 0 {
+      return errors.New("no MMDB files available for publication")
     }
-    if err := pushDatabaseBranch(repo, branchExists, commitSHA); err != nil {
-      return err
-    }
-  }
-
-  if forceSnapshot {
-    shouldPublish["cn.mmdb"] = true
-    shouldPublish["asn.mmdb"] = true
-  }
-  cdnFailed := false
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if !shouldPublish[name] {
-      continue
-    }
-    url := "https://purge.jsdelivr.net/gh/" + repo + "@mmdb/" + name
-    _, status, err := fetchHTTP(url, "", nil, 1<<20)
-    if err != nil || status < 200 || status >= 300 {
-      cdnFailed = true
+    if path := os.Getenv("GITHUB_ENV"); path != "" {
+      file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+      if err != nil {
+        return err
+      }
+      _, writeErr := fmt.Fprintln(file, "MMDB_PUBLISH=true")
+      closeErr := file.Close()
+      if writeErr != nil {
+        return writeErr
+      }
+      if closeErr != nil {
+        return closeErr
+      }
     }
   }
 
@@ -1496,23 +1501,17 @@ func publish(result buildResult, forceUpdate bool) error {
     if err == nil {
       branchStatus := "unchanged"
       if shouldCommit {
-        branchStatus = "committed"
+        branchStatus = "queued for force-push"
+      } else if oldReadFailed {
+        branchStatus = "skipped: previous database read failed"
       }
       fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- mmdb branch: %s\n", forceUpdate, branchStatus)
-      if cdnFailed {
-        fmt.Fprintln(file, "- jsDelivr purge: failed")
-      } else {
-        fmt.Fprintln(file, "- jsDelivr purge: success")
-      }
       fmt.Fprintf(file, "- GitHub Release: %s\n", releaseStatus)
       if releaseErr != nil {
         fmt.Fprintf(file, "  - Error: %s\n", releaseErr)
       }
       file.Close()
     }
-  }
-  if cdnFailed {
-    fmt.Fprintln(os.Stderr, "jsDelivr purge failed; database publication remains valid")
   }
   if releaseErr != nil {
     return fmt.Errorf("GitHub Release: %w", releaseErr)
@@ -2067,117 +2066,6 @@ func validateDatabaseFile(name, path string) error {
   default:
     return fmt.Errorf("unsupported database file %q", name)
   }
-}
-
-// createDatabaseCommit 依次创建 Git Blob、Tree 和 Commit。
-func createDatabaseCommit(repo, parent string, branchExists bool, databases map[string][]byte) (string, error) {
-  type treeEntry struct {
-    Path string `json:"path"`
-    Mode string `json:"mode"`
-    Type string `json:"type"`
-    SHA  string `json:"sha"`
-  }
-  entries := make([]treeEntry, 0, 2)
-  addBlob := func(name string, data []byte) error {
-    payload := map[string]string{
-      "content": base64.StdEncoding.EncodeToString(data),
-      "encoding": "base64",
-    }
-    output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/blobs", payload)
-    if err != nil {
-      return err
-    }
-    var blob struct {
-      SHA string `json:"sha"`
-    }
-    if err := json.Unmarshal(output, &blob); err != nil {
-      return err
-    }
-    if blob.SHA == "" {
-      return fmt.Errorf("GitHub did not return the %s blob SHA", name)
-    }
-    entries = append(entries, treeEntry{Path: name, Mode: "100644", Type: "blob", SHA: blob.SHA})
-    return nil
-  }
-
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if data, ok := databases[name]; ok {
-      if err := addBlob(name, data); err != nil {
-        return "", err
-      }
-    }
-  }
-  if len(entries) == 0 {
-    return "", errors.New("no database files to commit")
-  }
-
-  treePayload := map[string]any{"tree": entries}
-  if branchExists {
-    commitData, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/commits/"+parent, nil)
-    if err != nil {
-      return "", err
-    }
-    var parentCommit struct {
-      Tree struct {
-        SHA string `json:"sha"`
-      } `json:"tree"`
-    }
-    if err := json.Unmarshal(commitData, &parentCommit); err != nil {
-      return "", err
-    }
-    if parentCommit.Tree.SHA == "" {
-      return "", errors.New("GitHub parent commit has no tree SHA")
-    }
-    treePayload["base_tree"] = parentCommit.Tree.SHA
-  }
-  treeOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/trees", treePayload)
-  if err != nil {
-    return "", err
-  }
-  var tree struct {
-    SHA string `json:"sha"`
-  }
-  if err := json.Unmarshal(treeOutput, &tree); err != nil {
-    return "", err
-  }
-  if tree.SHA == "" {
-    return "", errors.New("GitHub did not return the database tree SHA")
-  }
-
-  payload := map[string]any{
-    "message": "Update MMDB databases",
-    "tree": tree.SHA,
-  }
-  if branchExists {
-    payload["parents"] = []string{parent}
-  } else {
-    payload["parents"] = []string{}
-  }
-  commitOutput, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/commits", payload)
-  if err != nil {
-    return "", err
-  }
-  var commit struct {
-    SHA string `json:"sha"`
-  }
-  if err := json.Unmarshal(commitOutput, &commit); err != nil {
-    return "", err
-  }
-  if commit.SHA == "" {
-    return "", errors.New("GitHub did not return the database commit SHA")
-  }
-  return commit.SHA, nil
-}
-
-func pushDatabaseBranch(repo string, exists bool, newSHA string) error {
-  if exists {
-    payload := map[string]string{"sha": newSHA}
-    _, err := githubAPIRequest(http.MethodPatch, "repos/"+repo+"/git/refs/heads/mmdb", payload)
-    return err
-  }
-  payload := map[string]string{"ref": "refs/heads/mmdb", "sha": newSHA}
-  _, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/git/refs", payload)
-  return err
 }
 
 // --- GitHub 命令封装与数据哈希 ---
