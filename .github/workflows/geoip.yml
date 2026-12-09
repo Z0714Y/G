@@ -33,22 +33,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download private MaxMind sources
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
+      - name: Checkout private MaxMind sources
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: Z0714Y/Y
+          ref: main
+          token: ${{ secrets.TOKEN }}
+          path: .private-source
+          sparse-checkout: |
+            Maxmind/Country.mmdb
+            Maxmind/GeoLite2-Country-CSV.zip
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage private MaxMind sources
         run: |
           set -euo pipefail
           mkdir -p private/Maxmind
-          curl --fail --silent --show-error --location \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github.raw" \
-            "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/Country.mmdb" \
-            -o private/Maxmind/Country.mmdb
-          curl --fail --silent --show-error --location \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Accept: application/vnd.github.raw" \
-            "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/GeoLite2-Country-CSV.zip" \
-            -o private/Maxmind/GeoLite2-Country-CSV.zip
+          cp .private-source/Maxmind/Country.mmdb private/Maxmind/Country.mmdb
+          cp .private-source/Maxmind/GeoLite2-Country-CSV.zip private/Maxmind/GeoLite2-Country-CSV.zip
           test -s private/Maxmind/Country.mmdb
           test -s private/Maxmind/GeoLite2-Country-CSV.zip
 
