@@ -1564,7 +1564,7 @@ func publish(result buildResult, forceUpdate bool) error {
     if err == nil {
       branchStatus := "unchanged"
       if shouldCommit {
-        branchStatus = "queued for force-push"
+        branchStatus = "prepared; workflow push pending"
       } else if !snapshotComplete {
         branchStatus = "skipped: incomplete database snapshot"
       }
