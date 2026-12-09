@@ -86,7 +86,13 @@ var (
 
 // --- 程序入口与整体流程调度 ---
 func main() {
-  if err := run(); err != nil {
+  var err error
+  if os.Getenv("PUBLISH_RELEASE_ONLY") == "true" {
+    err = publishReleaseOnly()
+  } else {
+    err = run()
+  }
+  if err != nil {
     fmt.Fprintln(os.Stderr, err)
     os.Exit(1)
   }
@@ -1429,8 +1435,7 @@ func publish(result buildResult, forceUpdate bool) error {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
       if err != nil {
-        // 单个历史数据库读取失败时，不阻止发布本次成功构建的另一个数据库。
-        fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
+        fmt.Fprintf(os.Stderr, "previous %s skipped: %v\\n", name, err)
         continue
       }
       if found {
@@ -1454,12 +1459,11 @@ func publish(result buildResult, forceUpdate bool) error {
     }
     data, err := os.ReadFile(item.Path)
     if err != nil {
-      // 单个构建产物读取失败时，仍继续处理另一个数据库。
-      fmt.Fprintf(os.Stderr, "publication skipped for %s: cannot read build output: %v\n", name, err)
+      fmt.Fprintf(os.Stderr, "publication skipped for %s: cannot read build output: %v\\n", name, err)
       continue
     }
     if sha256Bytes(data) != item.SHA256 {
-      fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\n", name)
+      fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\\n", name)
       continue
     }
     if name == "cn.mmdb" && len(oldDatabases[name]) > 0 {
@@ -1473,7 +1477,7 @@ func publish(result buildResult, forceUpdate bool) error {
       closeErr := previous.Close()
       if writeErr != nil || closeErr != nil {
         os.Remove(previousPath)
-        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: cannot stage previous database\\n")
+        fmt.Fprintln(os.Stderr, "CN coverage check skipped new database: cannot stage previous database")
         continue
       }
       old4, old6, oldErr := cnAddressCounts(previousPath)
@@ -1517,21 +1521,16 @@ func publish(result buildResult, forceUpdate bool) error {
       if err := os.Remove(filepath.Join("publish", name)); err != nil && !os.IsNotExist(err) {
         return err
       }
-      if data, ok := snapshot[name]; ok {
-        if err := os.WriteFile(filepath.Join("publish", name), data, 0644); err != nil {
-          return err
-        }
+      if err := os.WriteFile(filepath.Join("publish", name), snapshot[name], 0644); err != nil {
+        return err
       }
-    }
-    if len(snapshot) == 0 {
-      return errors.New("no MMDB files available for publication")
     }
     if path := os.Getenv("GITHUB_ENV"); path != "" {
       file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
       if err != nil {
         return err
       }
-      _, writeErr := fmt.Fprintln(file, "MMDB_PUBLISH=true")
+      _, writeErr := fmt.Fprintf(file, "MMDB_PUBLISH=true\\nRELEASE_PUBLISH=true\\nCN_REBUILT=%t\\nASN_REBUILT=%t\\n", rebuilt["cn.mmdb"], rebuilt["asn.mmdb"])
       closeErr := file.Close()
       if writeErr != nil {
         return writeErr
@@ -1542,42 +1541,68 @@ func publish(result buildResult, forceUpdate bool) error {
     }
   }
 
-  releaseDatabases := make(map[string][]byte, 2)
-  for name, data := range oldDatabases {
-    releaseDatabases[name] = data
+  branchStatus := "unchanged"
+  releaseStatus := "skipped: no database changes"
+  if shouldCommit {
+    branchStatus = "prepared for workflow push"
+    releaseStatus = "pending: after successful mmdb branch push"
+  } else if !snapshotComplete {
+    branchStatus = "skipped: incomplete database snapshot"
+    releaseStatus = "skipped: incomplete database snapshot"
   }
-  for name, data := range successful {
-    releaseDatabases[name] = data
-  }
-
-  releaseStatus := "skipped: incomplete mmdb snapshot"
-  var releaseErr error
-  if hasCompleteSnapshot(releaseDatabases) {
-    releaseStatus, releaseErr = publishRelease(repo, releaseDatabases, forceUpdate, rebuilt)
-  } else {
-    fmt.Fprintln(os.Stderr, "GitHub Release skipped: mmdb branch does not contain both databases")
-  }
-
   summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
   if summaryPath != "" {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
     if err == nil {
-      branchStatus := "unchanged"
-      if shouldCommit {
-        branchStatus = "prepared; workflow push pending"
-      } else if !snapshotComplete {
-        branchStatus = "skipped: incomplete database snapshot"
-      }
-      fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- mmdb branch: %s\n", forceUpdate, branchStatus)
-      fmt.Fprintf(file, "- GitHub Release: %s\n", releaseStatus)
-      if releaseErr != nil {
-        fmt.Fprintf(file, "  - Error: %s\n", releaseErr)
+      fmt.Fprintf(file, "\\n## Publication\\n\\n- Force update: %t\\n- mmdb branch: %s\\n", forceUpdate, branchStatus)
+      fmt.Fprintf(file, "- GitHub Release: %s\\n", releaseStatus)
+      file.Close()
+    }
+  }
+  return nil
+}
+
+// publishReleaseOnly 在 mmdb 分支成功更新后发布同一份完整快照。
+func publishReleaseOnly() error {
+  repo := os.Getenv("GITHUB_REPOSITORY")
+  if repo == "" || os.Getenv("GH_TOKEN") == "" {
+    return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
+  }
+  databases := make(map[string][]byte, 2)
+  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+    path := filepath.Join("publish", name)
+    if err := validateDatabaseFile(name, path); err != nil {
+      return fmt.Errorf("validate %s for Release: %w", name, err)
+    }
+    data, err := os.ReadFile(path)
+    if err != nil {
+      return err
+    }
+    if len(data) == 0 || int64(len(data)) > maxDatabaseBytes {
+      return fmt.Errorf("%s has an invalid size", name)
+    }
+    databases[name] = data
+  }
+  if !hasCompleteSnapshot(databases) {
+    return errors.New("Release snapshot must contain both databases")
+  }
+  rebuilt := map[string]bool{
+    "cn.mmdb": os.Getenv("CN_REBUILT") == "true",
+    "asn.mmdb": os.Getenv("ASN_REBUILT") == "true",
+  }
+  status, err := publishRelease(repo, databases, os.Getenv("FORCE_UPDATE") == "true", rebuilt)
+  summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
+  if summaryPath != "" {
+    if file, openErr := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644); openErr == nil {
+      fmt.Fprintf(file, "\\n## GitHub Release\\n\\n- Status: %s\\n", status)
+      if err != nil {
+        fmt.Fprintf(file, "- Error: %s\\n", err)
       }
       file.Close()
     }
   }
-  if releaseErr != nil {
-    return fmt.Errorf("GitHub Release: %w", releaseErr)
+  if err != nil {
+    return fmt.Errorf("GitHub Release: %w", err)
   }
   return nil
 }
