@@ -1558,11 +1558,25 @@ func listGitHubReleases(repo string) ([]githubRelease, error) {
   return nil, errors.New("GitHub Releases pagination exceeded 1000 pages")
 }
 
-// releaseTagNumbers 解析新旧标签，旧版 vYYYY.MM.DD.N 仅提供累计编号。
+// releaseTagNumbers 解析新旧格式的 Release 标签，返回日期和累计次数。
 func releaseTagNumbers(tag string) (string, int, int, bool) {
-  legacy := strings.HasPrefix(tag, "v")
   tag = strings.TrimPrefix(tag, "v")
-  parts := strings.Split(tag, ".")
+  parts := strings.Split(tag, "-")
+  if len(parts) == 3 {
+    if _, err := time.Parse("2006.01.02", parts[0]); err != nil {
+      return "", 0, 0, false
+    }
+    if _, err := time.Parse("15.04.05", parts[1]); err != nil {
+      return "", 0, 0, false
+    }
+    total, err := strconv.Atoi(parts[2])
+    if err != nil || total < 1 {
+      return "", 0, 0, false
+    }
+    return parts[0], total, 0, true
+  }
+
+  parts = strings.Split(tag, ".")
   if len(parts) != 4 && len(parts) != 5 {
     return "", 0, 0, false
   }
@@ -1575,37 +1589,29 @@ func releaseTagNumbers(tag string) (string, int, int, bool) {
     return "", 0, 0, false
   }
   daily := 0
-  if len(parts) == 5 && !legacy {
+  if len(parts) == 5 {
     daily, err = strconv.Atoi(parts[4])
     if err != nil || daily < 1 {
       return "", 0, 0, false
     }
-  } else if len(parts) == 5 {
-    return "", 0, 0, false
   }
   return date, total, daily, true
 }
 
-// nextReleaseTag 按 YYYY.MM.DD.累计数量.当日次数 生成下一个标签。
+// nextReleaseTag 按 YYYY.MM.DD-HH.MM.SS-累计次数 生成下一个标签。
 func nextReleaseTag(releases []githubRelease, now time.Time) string {
   date := now.Format("2006.01.02")
-  total, daily := 0, 0
+  total := 0
   for _, release := range releases {
     if release.Draft || release.Prerelease {
       continue
     }
-    tagDate, tagTotal, tagDaily, ok := releaseTagNumbers(release.TagName)
-    if !ok {
-      continue
-    }
-    if tagTotal > total {
+    _, tagTotal, _, ok := releaseTagNumbers(release.TagName)
+    if ok && tagTotal > total {
       total = tagTotal
     }
-    if tagDate == date && tagDaily > daily {
-      daily = tagDaily
-    }
   }
-  return fmt.Sprintf("%s.%d.%d", date, total+1, daily+1)
+  return fmt.Sprintf("%s-%s-%d", date, now.Format("15.04.05"), total+1)
 }
 
 // releaseAssetsMatch 检查本次成功构建的数据库是否已存在于发行版。
