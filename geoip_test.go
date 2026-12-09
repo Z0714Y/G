@@ -354,3 +354,25 @@ func TestReleaseTagNumbersSupportsOldAndNewFormats(t *testing.T) {
     }
   }
 }
+
+func TestHasCompleteSnapshot(t *testing.T) {
+  tests := []struct {
+    name     string
+    snapshot map[string][]byte
+    want     bool
+  }{
+    {"both databases", map[string][]byte{"cn.mmdb": {1}, "asn.mmdb": {1}}, true},
+    {"missing CN", map[string][]byte{"asn.mmdb": {1}}, false},
+    {"missing ASN", map[string][]byte{"cn.mmdb": {1}}, false},
+    {"empty CN", map[string][]byte{"cn.mmdb": {}, "asn.mmdb": {1}}, false},
+    {"empty ASN", map[string][]byte{"cn.mmdb": {1}, "asn.mmdb": {}}, false},
+  }
+
+  for _, test := range tests {
+    t.Run(test.name, func(t *testing.T) {
+      if got := hasCompleteSnapshot(test.snapshot); got != test.want {
+        t.Fatalf("hasCompleteSnapshot() = %t, want %t", got, test.want)
+      }
+    })
+  }
+}
