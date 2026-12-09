@@ -12,6 +12,7 @@ import (
   "errors"
   "fmt"
   "io"
+  "math/big"
   "net/http"
   "net/netip"
   "net/url"
@@ -687,8 +688,8 @@ func writerPrivateIPSet() (*netipx.IPSet, error) {
 // --- CN MMDB 写入与校验 ---
 // buildCNDatabase 将已完成 PRIVATE 排除处理的 CN 网段写入 MMDB，并追加 PRIVATE 分类。
 func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
-  // 默认使用内置 CN 记录和当前时间；有效的 Country.mmdb 可覆盖这两个默认值。
-  epoch := time.Now().Unix()
+  // 模板不可用时使用固定时间，避免无意义的数据库哈希变化。
+  epoch := int64(1577836800)
   record := fallbackChinaRecord()
   var err error
   if sourcePath != "" {
@@ -791,63 +792,77 @@ func fallbackChinaRecord() mmdbtype.Map {
 func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
   for network := range source.Networks() {
     var record geoip2.Country
-    if err := network.Decode(&record); err != nil { return nil, err }
+    if err := network.Decode(&record); err != nil {
+      return nil, err
+    }
     country := record.Country
-    if country.ISOCode == "" { country = record.RegisteredCountry }
-    if country.ISOCode == "" && record.RepresentedCountry.ISOCode != "" {
+    if country.ISOCode == "" {
+      country = record.RegisteredCountry
+    }
+    if country.ISOCode == "" {
       country = geoip2.CountryRecord{
-        Names:record.RepresentedCountry.Names,
-        ISOCode:record.RepresentedCountry.ISOCode,
-        GeoNameID:record.RepresentedCountry.GeoNameID,
-        IsInEuropeanUnion:record.RepresentedCountry.IsInEuropeanUnion,
+        Names: record.RepresentedCountry.Names,
+        ISOCode: record.RepresentedCountry.ISOCode,
+        GeoNameID: record.RepresentedCountry.GeoNameID,
+        IsInEuropeanUnion: record.RepresentedCountry.IsInEuropeanUnion,
       }
     }
-    if !strings.EqualFold(strings.TrimSpace(country.ISOCode), "CN") { continue }
-    return mmdbtype.Map{
-      "continent":mmdbtype.Map{
-        "names":maxMindNames(record.Continent.Names),
-        "code":mmdbtype.String(record.Continent.Code),
-        "geoname_id":mmdbtype.Uint32(uint32(record.Continent.GeoNameID)),
-      },
-      "country":countryRecord(country),
-      "registered_country":countryRecord(record.RegisteredCountry),
-      "represented_country":representedCountryRecord(record.RepresentedCountry),
-    }, nil
+    if !strings.EqualFold(strings.TrimSpace(country.ISOCode), "CN") {
+      continue
+    }
+    result := mmdbtype.Map{"country": countryRecord(country)}
+    continent := mmdbtype.Map{}
+    if record.Continent.Code != "" {
+      continent["code"] = mmdbtype.String(record.Continent.Code)
+    }
+    if names := maxMindNames(record.Continent.Names); len(names) > 0 {
+      continent["names"] = names
+    }
+    if record.Continent.GeoNameID > 0 {
+      continent["geoname_id"] = mmdbtype.Uint32(uint32(record.Continent.GeoNameID))
+    }
+    if len(continent) > 0 {
+      result["continent"] = continent
+    }
+    return result, nil
   }
   return nil, errors.New("Country.mmdb contains no CN record")
 }
 
 func countryRecord(country geoip2.CountryRecord) mmdbtype.Map {
-  return mmdbtype.Map{
-    "names":maxMindNames(country.Names),
-    "iso_code":mmdbtype.String(country.ISOCode),
-    "geoname_id":mmdbtype.Uint32(uint32(country.GeoNameID)),
-    "is_in_european_union":mmdbtype.Bool(country.IsInEuropeanUnion),
+  record := mmdbtype.Map{}
+  if names := maxMindNames(country.Names); len(names) > 0 {
+    record["names"] = names
   }
-}
-
-func representedCountryRecord(country geoip2.RepresentedCountry) mmdbtype.Map {
-  record := countryRecord(geoip2.CountryRecord{
-    Names:country.Names,
-    ISOCode:country.ISOCode,
-    GeoNameID:country.GeoNameID,
-    IsInEuropeanUnion:country.IsInEuropeanUnion,
-  })
-  record["type"] = mmdbtype.String(country.Type)
+  if country.ISOCode != "" {
+    record["iso_code"] = mmdbtype.String(country.ISOCode)
+  }
+  if country.GeoNameID > 0 {
+    record["geoname_id"] = mmdbtype.Uint32(uint32(country.GeoNameID))
+  }
+  if country.IsInEuropeanUnion {
+    record["is_in_european_union"] = mmdbtype.Bool(true)
+  }
   return record
 }
 
 func maxMindNames(names geoip2.Names) mmdbtype.Map {
-  return mmdbtype.Map{
-    "de":mmdbtype.String(names.German),
-    "en":mmdbtype.String(names.English),
-    "es":mmdbtype.String(names.Spanish),
-    "fr":mmdbtype.String(names.French),
-    "ja":mmdbtype.String(names.Japanese),
-    "pt-BR":mmdbtype.String(names.BrazilianPortuguese),
-    "ru":mmdbtype.String(names.Russian),
-    "zh-CN":mmdbtype.String(names.SimplifiedChinese),
+  result := mmdbtype.Map{}
+  for key, value := range map[string]string{
+    "de": names.German,
+    "en": names.English,
+    "es": names.Spanish,
+    "fr": names.French,
+    "ja": names.Japanese,
+    "pt-BR": names.BrazilianPortuguese,
+    "ru": names.Russian,
+    "zh-CN": names.SimplifiedChinese,
+  } {
+    if value != "" {
+      result[key] = mmdbtype.String(value)
+    }
   }
+  return result
 }
 
 // PRIVATE 是代理路由兼容分类，包含局域网、保留及其他特殊用途地址，不等同于 RFC 1918 私有地址。
@@ -1129,33 +1144,16 @@ func downloadPrivateFile(uri, path string, prepare func(string) error) error {
   if err := validatePrivateSourceURL(uri); err != nil {
     return err
   }
-  token := os.Getenv("TOKEN")
-  if token == "" {
-    return errors.New("TOKEN is not set")
-  }
-  body, err := fetchSource(uri, token, maxPrivateSourceBytes)
+  info, err := os.Stat(path)
   if err != nil {
-    return err
+    return fmt.Errorf("private source %s is unavailable: %w", filepath.Base(path), err)
   }
-  if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-    return err
+  if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxPrivateSourceBytes {
+    return fmt.Errorf("private source %s has an invalid size or type", filepath.Base(path))
   }
-  temp, err := os.CreateTemp(filepath.Dir(path), ".geoip-download-*")
-  if err != nil {
-    return err
+  if err := prepare(path); err != nil {
+    return fmt.Errorf("private source validation: %w", err)
   }
-  tempPath := temp.Name()
-  defer os.Remove(tempPath)
-  _, writeErr := temp.Write(body)
-  syncErr := temp.Sync()
-  closeErr := temp.Close()
-  if writeErr != nil { return writeErr }
-  if syncErr != nil { return syncErr }
-  if closeErr != nil { return closeErr }
-  if err := prepare(tempPath); err != nil {
-    return fmt.Errorf("download validation: %w", err)
-  }
-  if err := os.Rename(tempPath, path); err != nil { return err }
   return nil
 }
 
@@ -1359,7 +1357,8 @@ func writeJobSummary(result buildResult) {
   } {
     status := "failed"
     if item.data.Success {
-      status = "success"    } else if item.data.Disabled {
+      status = "success"
+    } else if item.data.Disabled {
       status = "disabled"
     }
     fmt.Fprintf(file, "- %s: %s", item.name, status)
@@ -2024,7 +2023,7 @@ func branchSHA(repo string) (string, bool, error) {
 
 func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
   sourceURL := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
-  data, status, err := fetchHTTP(sourceURL, "", nil, maxDatabaseBytes)
+  data, status, err := fetchHTTP(sourceURL, os.Getenv("GH_TOKEN"), nil, maxDatabaseBytes)
   if err != nil {
     return nil, false, err
   }
