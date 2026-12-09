@@ -1369,6 +1369,42 @@ func writeJobSummary(result buildResult) {
   }
 }
 
+// cnAddressCounts 统计 CN 记录覆盖的 IPv4 和 IPv6 地址数量。
+func cnAddressCounts(path string) (*big.Int, *big.Int, error) {
+  reader, err := openValidatedMMDB(path, "GeoLite2-Country")
+  if err != nil {
+    return nil, nil, err
+  }
+  defer reader.Close()
+  ipv4, ipv6 := new(big.Int), new(big.Int)
+  for network := range reader.Networks() {
+    var record geoip2.Country
+    if err := network.Decode(&record); err != nil {
+      return nil, nil, err
+    }
+    if !strings.EqualFold(record.Country.ISOCode, "CN") {
+      continue
+    }
+    prefix := network.Prefix()
+    count := new(big.Int).Lsh(big.NewInt(1), uint(prefix.Addr().BitLen()-prefix.Bits()))
+    if prefix.Addr().Is4() {
+      ipv4.Add(ipv4, count)
+    } else {
+      ipv6.Add(ipv6, count)
+    }
+  }
+  return ipv4, ipv6, nil
+}
+
+// coverageDropped 判断地址覆盖量是否比上一版下降超过 20%。
+func coverageDropped(current, previous *big.Int) bool {
+  if previous.Sign() == 0 {
+    return false
+  }
+  return new(big.Int).Mul(new(big.Int).Set(current), big.NewInt(100)).
+    Cmp(new(big.Int).Mul(new(big.Int).Set(previous), big.NewInt(80))) < 0
+}
+
 // --- 数据库发布总流程 ---
 // publish 根据触发方式发布数据库，并更新 mmdb 分支。
 func hasCompleteSnapshot(snapshot map[string][]byte) bool {
@@ -1425,6 +1461,32 @@ func publish(result buildResult, forceUpdate bool) error {
     if sha256Bytes(data) != item.SHA256 {
       fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\n", name)
       continue
+    }
+    if name == "cn.mmdb" && len(oldDatabases[name]) > 0 {
+      previous, err := os.CreateTemp("", "geoip-previous-cn-*.mmdb")
+      if err != nil {
+        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: %v\\n", err)
+        continue
+      }
+      previousPath := previous.Name()
+      _, writeErr := previous.Write(oldDatabases[name])
+      closeErr := previous.Close()
+      if writeErr != nil || closeErr != nil {
+        os.Remove(previousPath)
+        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: cannot stage previous database\\n")
+        continue
+      }
+      old4, old6, oldErr := cnAddressCounts(previousPath)
+      os.Remove(previousPath)
+      new4, new6, newErr := cnAddressCounts(item.Path)
+      if oldErr != nil || newErr != nil {
+        fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: previous=%v current=%v\\n", oldErr, newErr)
+        continue
+      }
+      if coverageDropped(new4, old4) || coverageDropped(new6, old6) {
+        fmt.Fprintf(os.Stderr, "CN build rejected: address coverage dropped by more than 20%% (IPv4 %s -> %s, IPv6 %s -> %s)\\n", old4, new4, old6, new6)
+        continue
+      }
     }
     changed[name] = item.SHA256 != oldHashes[name]
     successful[name] = data
