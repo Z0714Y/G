@@ -100,6 +100,16 @@ jobs:
           git remote add geoip "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push -f geoip HEAD:mmdb
 
+      - name: Publish GitHub Release
+        if: ${{ !cancelled() && env.RELEASE_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
+        env:
+          PUBLISH_RELEASE_ONLY: "true"
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
+          CN_REBUILT: ${{ env.CN_REBUILT }}
+          ASN_REBUILT: ${{ env.ASN_REBUILT }}
+          GH_TOKEN: ${{ github.token }}
+        run: go run .
+
       - name: Purge jsDelivr cache
         if: ${{ !cancelled() && steps.publish_mmdb_branch.outcome == 'success' }}
         run: |
