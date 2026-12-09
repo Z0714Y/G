@@ -100,6 +100,83 @@ jobs:
           git remote add geoip "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push -f geoip HEAD:mmdb
 
+      - name: Checkout R GeoIP
+        if: ${{ !cancelled() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Z0714Y/R
+          ref: main
+          token: ${{ secrets.TOKEN }}
+          path: r-repo
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Sync CN and ASN databases to R
+        if: ${{ !cancelled() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -Eeuo pipefail
+
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git_auth() {
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="$AUTH_HEADER" \
+            git "$@"
+          }
+
+          # 已有 GeoIP 分支则基于远端最新版本更新；首次运行则从 main 创建。
+          if git_auth -C r-repo fetch origin refs/heads/GeoIP; then
+            git -C r-repo checkout -B GeoIP FETCH_HEAD
+          else
+            git -C r-repo checkout -b GeoIP
+          fi
+
+          test -s publish/cn.mmdb
+          test -s publish/asn.mmdb
+          cp publish/cn.mmdb r-repo/cn.mmdb
+          cp publish/asn.mmdb r-repo/asn.mmdb
+
+          git -C r-repo config user.name "github-actions[bot]"
+          git -C r-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C r-repo add -- cn.mmdb asn.mmdb
+
+          if git -C r-repo diff --cached --quiet; then
+            if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+              echo "R/GeoIP databases unchanged, skipping commit."
+              exit 0
+            fi
+            git -C r-repo commit --allow-empty -m "Force sync GeoIP databases"
+          else
+            git -C r-repo commit -m "Sync GeoIP databases"
+          fi
+
+          for attempt in 1 2 3 4 5; do
+            if git_auth -C r-repo push origin HEAD:GeoIP; then
+              exit 0
+            fi
+            echo "Push to R/GeoIP failed, attempt $attempt."
+            if [ "$attempt" -eq 5 ]; then
+              break
+            fi
+            if ! git_auth -C r-repo fetch origin refs/heads/GeoIP; then
+              echo "::error::Unable to fetch the latest R/GeoIP branch."
+              exit 1
+            fi
+            if ! git -C r-repo rebase FETCH_HEAD; then
+              git -C r-repo rebase --abort || true
+              echo "::error::R/GeoIP has conflicts that cannot be rebased automatically."
+              exit 1
+            fi
+            sleep "$attempt"
+          done
+
+          echo "::error::Failed to push R/GeoIP after multiple attempts."
+          exit 1
+
       - name: Publish GitHub Release
         if: ${{ !cancelled() && env.RELEASE_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
         env:
