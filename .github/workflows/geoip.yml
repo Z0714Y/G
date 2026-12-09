@@ -95,7 +95,7 @@ jobs:
           git push -f geoip HEAD:mmdb
 
       - name: Purge jsDelivr cache
-        if: ${!cancelled() && steps.publish_mmdb_branch.outcome == 'success'}
+        if: ${{ !cancelled() && steps.publish_mmdb_branch.outcome == 'success' }}
         run: |
           for file in publish/*.mmdb; do
             [ -f "$file" ] || continue
