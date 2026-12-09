@@ -1504,8 +1504,6 @@ func publish(result buildResult, forceUpdate bool) error {
       branchStatus := "unchanged"
       if shouldCommit {
         branchStatus = "queued for force-push"
-      } else if oldReadFailed {
-        branchStatus = "skipped: previous database read failed"
       } else if !snapshotComplete {
         branchStatus = "skipped: incomplete database snapshot"
       }
