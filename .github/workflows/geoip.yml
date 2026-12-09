@@ -3,17 +3,6 @@ name: geoip.yml
 on:
   schedule:
     - cron: "0 21 * * *"
-  push:
-    branches:
-      - main
-    paths:
-      - "config.json"
-      - "geoip.go"
-      - "geoip_test.go"
-      - "go.mod"
-      - "go.sum"
-      - ".github/workflows/geoip.yml"
-      - ".github/workflows/dependency-ci.yml"
   workflow_dispatch:
 
 permissions:
