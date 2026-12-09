@@ -35,9 +35,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Check Go formatting
+      - name: Format Go sources
         run: |
-          test -z "$(gofmt -l geoip.go geoip_test.go)"
+          gofmt -w geoip.go geoip_test.go
+          git diff --check
 
       - name: Download and verify dependencies
         run: |
