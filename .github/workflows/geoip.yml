@@ -132,7 +132,8 @@ jobs:
           if git_auth -C r-repo fetch origin refs/heads/GeoIP; then
             git -C r-repo checkout -B GeoIP FETCH_HEAD
           else
-            git -C r-repo checkout -b GeoIP
+            git -C r-repo checkout --orphan GeoIP
+            git -C r-repo rm -rf --ignore-unmatch .
           fi
 
           test -s publish/cn.mmdb
