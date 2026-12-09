@@ -414,6 +414,17 @@ func TestBuildCNDatabaseUsesStableFallbackEpoch(t *testing.T) {
   if reader.Metadata.BuildEpoch != 1577836800 {
     t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
   }
+  ipv4, ipv6, err := cnAddressCounts(path)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if ipv4.Cmp(big.NewInt(256)) != 0 {
+    t.Fatalf("IPv4 coverage = %s, want 256", ipv4)
+  }
+  expectedIPv6 := new(big.Int).Lsh(big.NewInt(1), 96)
+  if ipv6.Cmp(expectedIPv6) != 0 {
+    t.Fatalf("IPv6 coverage = %s, want %s", ipv6, expectedIPv6)
+  }
 }
 
 func TestDownloadPrivateFileUsesPreloadedFile(t *testing.T) {
