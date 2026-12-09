@@ -199,10 +199,10 @@ jobs:
         run: |
           test -s r-repo/cn.mmdb
           test -s r-repo/asn.mmdb
-          gh release create "$TAG" r-repo/cn.mmdb r-repo/asn.mmdb \\
-            --repo Z0714Y/R \\
-            --target "$TARGET" \\
-            --title "$TITLE" \\
+          gh release create "$TAG" r-repo/cn.mmdb r-repo/asn.mmdb \
+            --repo Z0714Y/R \
+            --target "$TARGET" \
+            --title "$TITLE" \
             --notes "本次发布包含更新后的 cn.mmdb 和 asn.mmdb。"
 
       - name: R GeoIP Release Summary
@@ -215,8 +215,8 @@ jobs:
           {
             echo "## R GeoIP Release"
             echo
-            printf -- '- 版本：%s\\n' "$TAG"
-            printf -- '- 发布结果：%s\\n' "$RESULT"
+            printf -- '- 版本：%s\n' "$TAG"
+            printf -- '- 发布结果：%s\n' "$RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [[ "$RESULT" != "success" ]]; then
