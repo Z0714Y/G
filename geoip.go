@@ -1372,6 +1372,11 @@ func writeJobSummary(result buildResult) {
 
 // --- 数据库发布总流程 ---
 // publish 根据触发方式发布数据库，并更新 mmdb 分支。
+func hasCompleteSnapshot(snapshot map[string][]byte) bool {
+  return len(snapshot["cn.mmdb"]) > 0 && len(snapshot["asn.mmdb"]) > 0
+}
+
+// publish 根据触发方式发布数据库，并更新 mmdb 分支。
 func publish(result buildResult, forceUpdate bool) error {
   repo := os.Getenv("GITHUB_REPOSITORY")
   if repo == "" || os.Getenv("GH_TOKEN") == "" {
@@ -1385,14 +1390,12 @@ func publish(result buildResult, forceUpdate bool) error {
 
   oldHashes := make(map[string]string, 2)
   oldDatabases := make(map[string][]byte, 2)
-  oldReadFailed := false
   if branchExists {
     for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
       data, found, err := downloadDatabase(repo, branchSHA, name)
       if err != nil {
         // 单个历史数据库读取失败时，不阻止发布本次成功构建的另一个数据库。
         fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
-        oldReadFailed = true
         continue
       }
       if found {
@@ -1436,7 +1439,7 @@ func publish(result buildResult, forceUpdate bool) error {
   for name, data := range successful {
     snapshot[name] = data
   }
-  snapshotComplete := snapshot["cn.mmdb"] != nil && snapshot["asn.mmdb"] != nil
+  snapshotComplete := hasCompleteSnapshot(snapshot)
   changedAny := false
   for _, value := range changed {
     changedAny = changedAny || value
@@ -1444,10 +1447,6 @@ func publish(result buildResult, forceUpdate bool) error {
   shouldCommit := snapshotComplete && (forceUpdate || changedAny)
   if !snapshotComplete {
     fmt.Fprintln(os.Stderr, "mmdb branch update skipped: snapshot must contain both cn.mmdb and asn.mmdb")
-  }
-  if oldReadFailed {
-    shouldCommit = false
-    fmt.Fprintln(os.Stderr, "mmdb branch update skipped: previous database could not be read safely")
   }
   if shouldCommit {
     if err := os.MkdirAll("publish", 0755); err != nil {
@@ -1492,7 +1491,7 @@ func publish(result buildResult, forceUpdate bool) error {
 
   releaseStatus := "skipped: incomplete mmdb snapshot"
   var releaseErr error
-  if len(releaseDatabases) == 2 {
+  if hasCompleteSnapshot(releaseDatabases) {
     releaseStatus, releaseErr = publishRelease(repo, releaseDatabases, forceUpdate, rebuilt)
   } else {
     fmt.Fprintln(os.Stderr, "GitHub Release skipped: mmdb branch does not contain both databases")
