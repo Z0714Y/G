@@ -9,8 +9,11 @@ on:
     paths:
       - "config.json"
       - "geoip.go"
+      - "geoip_test.go"
       - "go.mod"
       - "go.sum"
+      - ".github/workflows/geoip.yml"
+      - ".github/workflows/dependency-ci.yml"
   workflow_dispatch:
 
 permissions:
@@ -23,18 +26,42 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout GeoIP
         uses: actions/checkout@v7.0.1
         with:
-          token: ${{ secrets.TOKEN }}
           persist-credentials: false
+
+      - name: Download private MaxMind sources
+        env:
+          TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p private/Maxmind
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github.raw" \
+            "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/Country.mmdb" \
+            -o private/Maxmind/Country.mmdb
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github.raw" \
+            "https://raw.githubusercontent.com/Z0714Y/Y/main/Maxmind/GeoLite2-Country-CSV.zip" \
+            -o private/Maxmind/GeoLite2-Country-CSV.zip
+          test -s private/Maxmind/Country.mmdb
+          test -s private/Maxmind/GeoLite2-Country-CSV.zip
 
       - name: Set up Go
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Format Go sources
+        run: |
+          gofmt -w geoip.go geoip_test.go
+          git diff --check
 
       - name: Run Go tests and static analysis
         run: |
@@ -45,27 +72,30 @@ jobs:
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
-          GH_TOKEN: ${{ secrets.TOKEN }}
-          TOKEN: ${{ secrets.TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: go run .
 
       - name: Publish mmdb branch
-        if: env.MMDB_PUBLISH == 'true'
+        id: publish_mmdb_branch
+        if: ${{ !cancelled() && env.MMDB_PUBLISH == 'true' }}
         env:
-          TOKEN: ${{ secrets.TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           cd publish
+          test -s cn.mmdb
+          test -s asn.mmdb
           git init --object-format=sha256
           git config --local user.name "github-actions[bot]"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b mmdb
           git add -A
           git commit -m "Update MMDB databases"
-          git remote add geoip "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git remote add geoip "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push -f geoip HEAD:mmdb
 
       - name: Purge jsDelivr cache
-        if: env.MMDB_PUBLISH == 'true'
+        if: ${!cancelled() && steps.publish_mmdb_branch.outcome == 'success'}
         run: |
           for file in publish/*.mmdb; do
             [ -f "$file" ] || continue
