@@ -859,7 +859,7 @@ func maxMindNames(names geoip2.Names) mmdbtype.Map {
     "zh-CN": names.SimplifiedChinese,
   } {
     if value != "" {
-      result[key] = mmdbtype.String(value)
+      result[mmdbtype.String(key)] = mmdbtype.String(value)
     }
   }
   return result
