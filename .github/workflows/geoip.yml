@@ -177,7 +177,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TOKEN }}
         run: |
-          COUNT="$(gh api --paginate repos/Z0714Y/R/releases --jq '[.[] | select(.tag_name | startswith("GeoIP-"))] | length')"
+          COUNT="$(gh api --paginate repos/Z0714Y/R/releases --jq '.[] | select(.tag_name | startswith("GeoIP-")) | .tag_name' | wc -l)"
           COUNT=$((COUNT + 1))
           VERSION="$(TZ=Asia/Shanghai date +%Y.%m.%d-%H.%M.%S)"
           TAG="GeoIP-${VERSION}-${COUNT}"
