@@ -48,3 +48,29 @@ jobs:
           GH_TOKEN: ${{ secrets.TOKEN }}
           TOKEN: ${{ secrets.TOKEN }}
         run: go run .
+
+      - name: Publish mmdb branch
+        if: env.MMDB_PUBLISH == 'true'
+        env:
+          TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          cd publish
+          git init
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b mmdb
+          git add -A
+          git commit -m "Update MMDB databases"
+          git remote add geoip "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -f geoip HEAD:mmdb
+
+      - name: Purge jsDelivr cache
+        if: env.MMDB_PUBLISH == 'true'
+        run: |
+          for file in publish/*.mmdb; do
+            [ -f "$file" ] || continue
+            name="$(basename "$file")"
+            if ! curl --fail --silent --show-error "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@mmdb/$name"; then
+              echo "Warning: jsDelivr purge failed for $name"
+            fi
+          done
