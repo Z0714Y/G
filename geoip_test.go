@@ -1,6 +1,7 @@
 package main
 
 import (
+  "math/big"
   "net/netip"
   "os"
   "testing"
@@ -374,5 +375,61 @@ func TestHasCompleteSnapshot(t *testing.T) {
         t.Fatalf("hasCompleteSnapshot() = %t, want %t", got, test.want)
       }
     })
+  }
+}
+
+
+func TestCoverageDropped(t *testing.T) {
+  tests := []struct {
+    current  int64
+    previous int64
+    want     bool
+  }{
+    {100, 100, false},
+    {80, 100, false},
+    {79, 100, true},
+    {0, 100, true},
+    {0, 0, false},
+  }
+  for _, test := range tests {
+    if got := coverageDropped(big.NewInt(test.current), big.NewInt(test.previous)); got != test.want {
+      t.Errorf("coverageDropped(%d, %d) = %t, want %t", test.current, test.previous, got, test.want)
+    }
+  }
+}
+
+func TestBuildCNDatabaseUsesStableFallbackEpoch(t *testing.T) {
+  builder := new(netipx.IPSetBuilder)
+  builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
+  builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+  path := t.TempDir() + "/cn.mmdb"
+  if err := buildCNDatabase("", path, builder, false); err != nil {
+    t.Fatal(err)
+  }
+  reader, err := openValidatedMMDB(path, "GeoLite2-Country")
+  if err != nil {
+    t.Fatal(err)
+  }
+  defer reader.Close()
+  if reader.Metadata.BuildEpoch != 1577836800 {
+    t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
+  }
+}
+
+func TestDownloadPrivateFileUsesPreloadedFile(t *testing.T) {
+  path := t.TempDir() + "/source.bin"
+  if err := os.WriteFile(path, []byte("private source"), 0600); err != nil {
+    t.Fatal(err)
+  }
+  called := false
+  err := downloadPrivateFile("https://raw.githubusercontent.com/user/repo/main/file", path, func(got string) error {
+    called = got == path
+    return nil
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  if !called {
+    t.Fatal("preloaded file was not passed to validator")
   }
 }
