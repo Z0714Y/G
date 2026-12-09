@@ -1441,7 +1441,6 @@ func publish(result buildResult, forceUpdate bool) error {
     changedAny = changedAny || value
   }
   shouldCommit := forceUpdate && len(snapshot) > 0 || changedAny
-  forceSnapshot := forceUpdate && len(snapshot) == 2
   if oldReadFailed {
     shouldCommit = false
     fmt.Fprintln(os.Stderr, "mmdb branch update skipped: previous database could not be read safely")
