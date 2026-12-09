@@ -43,6 +43,7 @@ jobs:
           sparse-checkout: |
             Maxmind/Country.mmdb
             Maxmind/GeoLite2-Country-CSV.zip
+            Maxmind/ASN.mmdb
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -52,8 +53,10 @@ jobs:
           mkdir -p private/Maxmind
           cp .private-source/Maxmind/Country.mmdb private/Maxmind/Country.mmdb
           cp .private-source/Maxmind/GeoLite2-Country-CSV.zip private/Maxmind/GeoLite2-Country-CSV.zip
+          cp .private-source/Maxmind/ASN.mmdb private/Maxmind/ASN.mmdb
           test -s private/Maxmind/Country.mmdb
           test -s private/Maxmind/GeoLite2-Country-CSV.zip
+          test -s private/Maxmind/ASN.mmdb
 
       - name: Set up Go
         uses: actions/setup-go@v7.1.0
