@@ -101,6 +101,7 @@ jobs:
           persist-credentials: false
 
       - name: Sync CN and ASN databases to R
+        id: sync_r_geoip
         if: ${{ !cancelled() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
         shell: bash
         env:
@@ -137,6 +138,7 @@ jobs:
           if git -C r-repo diff --cached --quiet; then
             if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
               echo "R/GeoIP databases unchanged, skipping commit."
+              echo "updated=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             git -C r-repo commit --allow-empty -m "Force sync GeoIP databases"
@@ -146,6 +148,7 @@ jobs:
 
           for attempt in 1 2 3 4 5; do
             if git_auth -C r-repo push origin HEAD:GeoIP; then
+              echo "updated=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "Push to R/GeoIP failed, attempt $attempt."
@@ -166,6 +169,60 @@ jobs:
 
           echo "::error::Failed to push R/GeoIP after multiple attempts."
           exit 1
+
+      - name: Prepare R GeoIP Release Version
+        id: r_geoip_release_version
+        if: ${{ steps.sync_r_geoip.outputs.updated == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          COUNT="$(gh api --paginate repos/Z0714Y/R/releases --jq '[.[] | select(.tag_name | startswith("GeoIP-"))] | length')"
+          COUNT=$((COUNT + 1))
+          VERSION="$(TZ=Asia/Shanghai date +%Y.%m.%d-%H.%M.%S)"
+          TAG="GeoIP-${VERSION}-${COUNT}"
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git -C r-repo rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create R GeoIP Release
+        id: create_r_geoip_release
+        if: ${{ steps.sync_r_geoip.outputs.updated == 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN }}
+          TAG: ${{ steps.r_geoip_release_version.outputs.tag }}
+          TITLE: ${{ steps.r_geoip_release_version.outputs.title }}
+          TARGET: ${{ steps.r_geoip_release_version.outputs.commit }}
+        run: |
+          test -s r-repo/cn.mmdb
+          test -s r-repo/asn.mmdb
+          gh release create "$TAG" r-repo/cn.mmdb r-repo/asn.mmdb \\
+            --repo Z0714Y/R \\
+            --target "$TARGET" \\
+            --title "$TITLE" \\
+            --notes "本次发布包含更新后的 cn.mmdb 和 asn.mmdb。"
+
+      - name: R GeoIP Release Summary
+        if: ${{ always() && steps.sync_r_geoip.outputs.updated == 'true' }}
+        shell: bash
+        env:
+          RESULT: ${{ steps.create_r_geoip_release.outcome }}
+          TAG: ${{ steps.r_geoip_release_version.outputs.tag }}
+        run: |
+          {
+            echo "## R GeoIP Release"
+            echo
+            printf -- '- 版本：%s\\n' "$TAG"
+            printf -- '- 发布结果：%s\\n' "$RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$RESULT" != "success" ]]; then
+            echo "::error::R GeoIP Release 创建失败，请查看对应步骤日志。"
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         if: ${{ !cancelled() && env.RELEASE_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
