@@ -1559,6 +1559,9 @@ func publish(result buildResult, forceUpdate bool) error {
       file.Close()
     }
   }
+  if !snapshotComplete {
+    return errors.New("mmdb branch update skipped: snapshot must contain both cn.mmdb and asn.mmdb")
+  }
   return nil
 }
 
