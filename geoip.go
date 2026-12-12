@@ -333,6 +333,7 @@ func cnBuild(config map[string]any) databaseResult {
 		}
 	}
 	bld := new(netipx.IPSetBuilder)
+	textBuilder := new(netipx.IPSetBuilder)
 	sourceCount4, sourceCount6 := 0, 0
 	if hasCSV {
 		count4, count6, csvErr := parseMaxMindCountryCSV(paths, bld)
@@ -382,7 +383,7 @@ func cnBuild(config map[string]any) databaseResult {
 			var count4, count6 int
 			var err error
 			var count int
-			count, err = parseTextIPRanges(bld, fetched[offset].body, family)
+			count, err = parseTextIPRanges(textBuilder, fetched[offset].body, family)
 			if family == "ipv4" {
 				count4 = count
 			} else {
@@ -405,6 +406,20 @@ func cnBuild(config map[string]any) databaseResult {
 	if sourceCount4 < minCNSourceCount || sourceCount6 < minCNSourceCount {
 		return fail(fmt.Errorf("insufficient CN source coverage: IPv4 sources=%d, IPv6 sources=%d, minimum=%d", sourceCount4, sourceCount6, minCNSourceCount))
 	}
+
+	textSet, err := textBuilder.IPSet()
+	if err != nil {
+		return fail(fmt.Errorf("CN text source set: %w", err))
+	}
+	if cnDB != "" {
+		textSet, err = filterNonChinaPrefixes(textSet, cnDB)
+		if err != nil {
+			return fail(fmt.Errorf("CN text source cross-check: %w", err))
+		}
+	} else {
+		fmt.Fprintln(os.Stderr, "CN text source cross-check skipped: Country.mmdb unavailable")
+	}
+	bld.AddSet(textSet)
 
 	if err := processCNPrefixes(bld); err != nil {
 		return fail(fmt.Errorf("CN range processing: %w", err))
@@ -606,6 +621,42 @@ func parseMaxMindBlocksCSV(path, family string, countries map[string]string, bld
 		count++
 	}
 	return count, nil
+}
+
+// filterNonChinaPrefixes 从第三方文本源中排除 MaxMind 明确标记为非中国的地址。
+func filterNonChinaPrefixes(textSet *netipx.IPSet, countryDBPath string) (*netipx.IPSet, error) {
+	source, err := openValidatedMMDB(countryDBPath, "GeoLite2-Country")
+	if err != nil {
+		return nil, err
+	}
+	defer source.Close()
+
+	nonChina := new(netipx.IPSetBuilder)
+	for network := range source.Networks() {
+		var record geoip2.Country
+		if err := network.Decode(&record); err != nil {
+			return nil, err
+		}
+		country := record.Country
+		if country.ISOCode == "" {
+			country = record.RegisteredCountry
+		}
+		if country.ISOCode == "" {
+			country = record.RepresentedCountry
+		}
+		code := strings.ToUpper(strings.TrimSpace(country.ISOCode))
+		if code != "" && code != "CN" {
+			nonChina.AddPrefix(network.Prefix())
+		}
+	}
+	nonChinaSet, err := nonChina.IPSet()
+	if err != nil {
+		return nil, err
+	}
+	filtered := new(netipx.IPSetBuilder)
+	filtered.AddSet(textSet)
+	filtered.RemoveSet(nonChinaSet)
+	return filtered.IPSet()
 }
 
 // parseTextIPRanges 解析文本网段，并拒绝无效项比例过高的数据源。
