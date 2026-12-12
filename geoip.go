@@ -316,7 +316,7 @@ func cnBuild(config map[string]any) databaseResult {
   // 下载或校验失败时清空路径，避免误用目录中残留的旧文件。
   if hasCountryDB && cnDB != "" {
     if cnURL != "" {
-      if err := downloadPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
+      if err := validateStagedPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
         fmt.Fprintf(os.Stderr, "CN Country MMDB skipped: download failed: %v\n", err)
         cnDB = ""
       }
@@ -334,7 +334,7 @@ func cnBuild(config map[string]any) databaseResult {
       return extractCSVArchive(path, paths)
     }
     if csvURL != "" {
-      csvErr = downloadPrivateFile(csvURL, csvArchive, extract)
+      csvErr = validateStagedPrivateFile(csvURL, csvArchive, extract)
     } else {
       csvErr = extract(csvArchive)
     }
@@ -703,7 +703,6 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
     if err != nil {
       fmt.Fprintf(os.Stderr, "CN Country MMDB template ignored: %v\n", err)
     } else {
-      epoch = int64(source.Metadata.BuildEpoch)
       sourceRecord, recordErr := findChinaRecord(source)
       closeErr := source.Close()
       if recordErr != nil {
@@ -712,6 +711,7 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
         fmt.Fprintf(os.Stderr, "CN Country MMDB close warning: %v\n", closeErr)
       } else {
         record = sourceRecord
+        epoch = int64(source.Metadata.BuildEpoch)
       }
     }
   }
@@ -1031,7 +1031,7 @@ func asnBuild(config map[string]any) databaseResult {
     return fail(err)
   }
   if sourceURL != "" {
-    if err := downloadPrivateFile(sourceURL, source, validateASNDatabase); err != nil {
+    if err := validateStagedPrivateFile(sourceURL, source, validateASNDatabase); err != nil {
       return fail(fmt.Errorf("ASN.mmdb download: %w", err))
     }
   } else if err := validateASNDatabase(source); err != nil {
@@ -1136,8 +1136,8 @@ func validateCountryMMDB(path string) error {
   return nil
 }
 
-// --- 私有 MaxMind 文件下载 ---
-// downloadPrivateFile 使用 TOKEN 下载私有文件，处理临时文件后再原子替换目标文件。
+// --- 私有 MaxMind 文件校验 ---
+// validateStagedPrivateFile 校验工作流预先暂存的私有 MaxMind 文件。
 func validatePrivateSourceURL(uri string) error {
   parsedURL, err := url.Parse(uri)
   if err != nil || parsedURL.Scheme != "https" || !strings.EqualFold(parsedURL.Host, "raw.githubusercontent.com") || parsedURL.User != nil {
@@ -1146,7 +1146,7 @@ func validatePrivateSourceURL(uri string) error {
   return nil
 }
 
-func downloadPrivateFile(uri, path string, prepare func(string) error) error {
+func validateStagedPrivateFile(uri, path string, prepare func(string) error) error {
   if err := validatePrivateSourceURL(uri); err != nil {
     return err
   }
