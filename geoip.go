@@ -412,10 +412,12 @@ func cnBuild(config map[string]any) databaseResult {
 		return fail(fmt.Errorf("CN text source set: %w", err))
 	}
 	if cnDB != "" {
+		before := len(textSet.Prefixes())
 		textSet, err = filterNonChinaPrefixes(textSet, cnDB)
 		if err != nil {
 			return fail(fmt.Errorf("CN text source cross-check: %w", err))
 		}
+		fmt.Printf("CN text source cross-check: prefixes=%d, retained=%d\n", before, len(textSet.Prefixes()))
 	} else {
 		fmt.Fprintln(os.Stderr, "CN text source cross-check skipped: Country.mmdb unavailable")
 	}
