@@ -621,7 +621,7 @@ func TestFilterNonChinaPrefixes(t *testing.T) {
 
 	builder := new(netipx.IPSetBuilder)
 	builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
-	builder.AddPrefix(netip.MustParsePrefix("2.0.0.0/24"))
+	builder.AddPrefix(netip.MustParsePrefix("2.0.0.0/23"))
 	candidate, err := builder.IPSet()
 	if err != nil {
 		t.Fatal(err)
@@ -635,5 +635,8 @@ func TestFilterNonChinaPrefixes(t *testing.T) {
 	}
 	if filtered.Contains(netip.MustParseAddr("2.0.0.1")) {
 		t.Fatal("range classified as non-CN was retained")
+	}
+	if !filtered.Contains(netip.MustParseAddr("2.0.1.1")) {
+		t.Fatal("unclassified part of a partially overlapping range was removed")
 	}
 }
