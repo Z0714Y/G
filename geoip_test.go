@@ -9,6 +9,7 @@ import (
 
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
+	"github.com/oschwald/maxminddb-golang/v2"
 	"go4.org/netipx"
 )
 
@@ -246,28 +247,6 @@ func TestOpenValidatedMMDBRejectsOversizedFile(t *testing.T) {
 	}
 }
 
-func TestValidatePrivateSourceURL(t *testing.T) {
-	tests := []struct {
-		url   string
-		valid bool
-	}{
-		{"https://raw.githubusercontent.com/user/repo/main/file", true},
-		{"http://raw.githubusercontent.com/user/repo/main/file", false},
-		{"https://example.com/file", false},
-		{"https://user:pass@raw.githubusercontent.com/user/repo/main/file", false},
-		{"https://raw.githubusercontent.com.evil.example/file", false},
-	}
-
-	for _, test := range tests {
-		err := validatePrivateSourceURL(test.url)
-		if test.valid && err != nil {
-			t.Errorf("validatePrivateSourceURL(%q): %v", test.url, err)
-		} else if !test.valid && err == nil {
-			t.Errorf("validatePrivateSourceURL(%q) unexpectedly succeeded", test.url)
-		}
-	}
-}
-
 func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
 	set, err := reservedIPSet()
 	if err != nil {
@@ -427,13 +406,13 @@ func TestBuildCNDatabaseUsesStableFallbackEpoch(t *testing.T) {
 	}
 }
 
-func TestValidateStagedPrivateFile(t *testing.T) {
+func TestValidateStagedFile(t *testing.T) {
 	path := t.TempDir() + "/source.bin"
 	if err := os.WriteFile(path, []byte("private source"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	called := false
-	err := validateStagedPrivateFile("https://raw.githubusercontent.com/user/repo/main/file", path, func(got string) error {
+	err := validateStagedFile(path, func(got string) error {
 		called = got == path
 		return nil
 	})
@@ -441,7 +420,7 @@ func TestValidateStagedPrivateFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !called {
-		t.Fatal("preloaded file was not passed to validator")
+		t.Fatal("staged file was not passed to validator")
 	}
 }
 
@@ -489,6 +468,7 @@ func TestBuildCNDatabaseUsesFallbackEpochWithoutChinaTemplateRecord(t *testing.T
 	template := t.TempDir() + "/template.mmdb"
 	writer, err := mmdbwriter.New(mmdbwriter.Options{
 		DatabaseType:            "GeoLite2-Country",
+		Description:             map[string]string{"en": "Test Country database"},
 		Languages:               []string{"en"},
 		BuildEpoch:              1700000000,
 		RecordSize:              24,
@@ -530,5 +510,68 @@ func TestBuildCNDatabaseUsesFallbackEpochWithoutChinaTemplateRecord(t *testing.T
 	defer reader.Close()
 	if reader.Metadata.BuildEpoch != 1577836800 {
 		t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
+	}
+}
+
+func TestFindChinaRecordIncludesRegisteredCountry(t *testing.T) {
+	template := t.TempDir() + "/template.mmdb"
+	writer, err := mmdbwriter.New(mmdbwriter.Options{
+		DatabaseType:            "GeoLite2-Country",
+		Description:             map[string]string{"en": "Test Country database"},
+		Languages:               []string{"en"},
+		BuildEpoch:              1700000000,
+		RecordSize:              24,
+		IncludeReservedNetworks: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := mmdbtype.Map{
+		"continent": mmdbtype.Map{
+			"code": mmdbtype.String("AS"),
+		},
+		"country": mmdbtype.Map{
+			"iso_code": mmdbtype.String("CN"),
+		},
+		"registered_country": mmdbtype.Map{
+			"iso_code": mmdbtype.String("CN"),
+		},
+	}
+	if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/24")), record); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.WriteTo(file); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	source, err := maxminddb.Open(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+
+	got, err := findChinaRecord(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"continent", "country", "registered_country"} {
+		if _, ok := got[field]; !ok {
+			t.Errorf("CN record is missing %q", field)
+		}
+	}
+	registeredCountry, ok := got["registered_country"].(mmdbtype.Map)
+	if !ok || registeredCountry["iso_code"] != mmdbtype.String("CN") {
+		t.Fatalf("registered_country = %#v, want CN", got["registered_country"])
+	}
+	if len(fallbackChinaRecord()) != len(got) {
+		t.Fatalf("template record has %d fields, fallback has %d", len(got), len(fallbackChinaRecord()))
 	}
 }
