@@ -577,3 +577,63 @@ func TestFindChinaRecordIncludesRegisteredCountry(t *testing.T) {
 		t.Fatalf("template record has %d fields, fallback has %d", len(got), len(fallbackChinaRecord()))
 	}
 }
+
+func TestFilterNonChinaPrefixes(t *testing.T) {
+	template := t.TempDir() + "/country.mmdb"
+	writer, err := mmdbwriter.New(mmdbwriter.Options{
+		DatabaseType:            "GeoLite2-Country",
+		Description:             map[string]string{"en": "Test Country database"},
+		Languages:               []string{"en"},
+		BuildEpoch:              1700000000,
+		RecordSize:              24,
+		IncludeReservedNetworks: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		prefix  string
+		country string
+	}{
+		{"1.0.0.0/24", "CN"},
+		{"2.0.0.0/24", "US"},
+	} {
+		record := mmdbtype.Map{
+			"country": mmdbtype.Map{
+				"iso_code": mmdbtype.String(item.country),
+			},
+		}
+		if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix(item.prefix)), record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := os.Create(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.WriteTo(file); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	builder := new(netipx.IPSetBuilder)
+	builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
+	builder.AddPrefix(netip.MustParsePrefix("2.0.0.0/24"))
+	candidate, err := builder.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, err := filterNonChinaPrefixes(candidate, template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filtered.Contains(netip.MustParseAddr("1.0.0.1")) {
+		t.Fatal("CN range was removed")
+	}
+	if filtered.Contains(netip.MustParseAddr("2.0.0.1")) {
+		t.Fatal("range classified as non-CN was retained")
+	}
+}
