@@ -77,7 +77,6 @@ func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
 	}
 }
 
-
 func TestCNBuildRequiresValidCountryMMDBForCrossCheck(t *testing.T) {
 	invalidPath := t.TempDir() + "/Country.mmdb"
 	if err := os.WriteFile(invalidPath, []byte("not an MMDB"), 0600); err != nil {
