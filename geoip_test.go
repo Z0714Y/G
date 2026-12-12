@@ -536,7 +536,7 @@ func TestFindChinaRecordIncludesRegisteredCountry(t *testing.T) {
 			"iso_code": mmdbtype.String("CN"),
 		},
 		"registered_country": mmdbtype.Map{
-			"iso_code": mmdbtype.String("CN"),
+			"iso_code": mmdbtype.String("US"),
 		},
 	}
 	if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/24")), record); err != nil {
@@ -570,8 +570,8 @@ func TestFindChinaRecordIncludesRegisteredCountry(t *testing.T) {
 		}
 	}
 	registeredCountry, ok := got[mmdbtype.String("registered_country")].(mmdbtype.Map)
-	if !ok || registeredCountry[mmdbtype.String("iso_code")] != mmdbtype.String("CN") {
-		t.Fatalf("registered_country = %#v, want CN", got[mmdbtype.String("registered_country")])
+	if !ok || registeredCountry[mmdbtype.String("iso_code")] != mmdbtype.String("US") {
+		t.Fatalf("registered_country = %#v, want US", got[mmdbtype.String("registered_country")])
 	}
 	if len(fallbackChinaRecord()) != len(got) {
 		t.Fatalf("template record has %d fields, fallback has %d", len(got), len(fallbackChinaRecord()))
