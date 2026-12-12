@@ -568,7 +568,7 @@ func TestFindChinaRecordIncludesRegisteredCountry(t *testing.T) {
 		}
 	}
 	registeredCountry, ok := got["registered_country"].(mmdbtype.Map)
-	if !ok || registeredCountry["iso_code"] != mmdbtype.String("CN") {
+	if !ok || registeredCountry[mmdbtype.String("iso_code")] != mmdbtype.String("CN") {
 		t.Fatalf("registered_country = %#v, want CN", got["registered_country"])
 	}
 	if len(fallbackChinaRecord()) != len(got) {
