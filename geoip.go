@@ -413,7 +413,7 @@ func cnBuild(config map[string]any) databaseResult {
 	if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil {
 		return fail(fmt.Errorf("CN conversion: %w", err))
 	}
-	if err := validateCNDatabase(out, hasPriv); err != nil {
+	if err := validateCNDatabaseMode(out, &hasPriv); err != nil {
 		return fail(fmt.Errorf("cn.mmdb validation: %w", err))
 	}
 	hash, err := sha256File(out)
@@ -991,10 +991,6 @@ func openValidatedMMDB(path, databaseType string) (*maxminddb.Reader, error) {
 	return reader, nil
 }
 
-func validateCNDatabase(path string, includePrivate bool) error {
-	return validateCNDatabaseMode(path, &includePrivate)
-}
-
 // validateCNDatabaseMode 支持严格校验 PRIVATE 状态，或接受完整/不含 PRIVATE 的历史数据库。
 func validateCNDatabaseMode(path string, includePrivate *bool) error {
 	reader, err := openValidatedMMDB(path, "GeoLite2-Country")
@@ -1470,7 +1466,7 @@ func coverageDropped(current, previous *big.Int) bool {
 }
 
 // --- 数据库发布总流程 ---
-// publish 根据触发方式发布数据库，并更新 mmdb 分支。
+// hasCompleteSnapshot 检查两个数据库是否都存在且非空。
 func hasCompleteSnapshot(snapshot map[string][]byte) bool {
 	return len(snapshot["cn.mmdb"]) > 0 && len(snapshot["asn.mmdb"]) > 0
 }
