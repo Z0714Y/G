@@ -427,13 +427,13 @@ func TestBuildCNDatabaseUsesStableFallbackEpoch(t *testing.T) {
   }
 }
 
-func TestDownloadPrivateFileUsesPreloadedFile(t *testing.T) {
+func TestValidateStagedPrivateFile(t *testing.T) {
   path := t.TempDir() + "/source.bin"
   if err := os.WriteFile(path, []byte("private source"), 0600); err != nil {
     t.Fatal(err)
   }
   called := false
-  err := downloadPrivateFile("https://raw.githubusercontent.com/user/repo/main/file", path, func(got string) error {
+  err := validateStagedPrivateFile("https://raw.githubusercontent.com/user/repo/main/file", path, func(got string) error {
     called = got == path
     return nil
   })
@@ -463,5 +463,25 @@ func TestBuildStatus(t *testing.T) {
         t.Fatalf("buildStatus() = %q, want %q", got, test.want)
       }
     })
+  }
+}
+
+
+func TestSHA256Consistency(t *testing.T) {
+  const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  if got := sha256Bytes([]byte("abc")); got != want {
+    t.Fatalf("sha256Bytes() = %s, want %s", got, want)
+  }
+
+  path := t.TempDir() + "/data"
+  if err := os.WriteFile(path, []byte("abc"), 0600); err != nil {
+    t.Fatal(err)
+  }
+  got, err := sha256File(path)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if got != want {
+    t.Fatalf("sha256File() = %s, want %s", got, want)
   }
 }
