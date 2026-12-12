@@ -119,7 +119,7 @@ func TestCNBuildRequiresValidCountryMMDBForCrossCheck(t *testing.T) {
 	}
 }
 
-func TestValidateCNDatabaseModeAcceptsHistoricalPrivateVariants(t *testing.T) {
+func TestValidateHistoricalCNDatabaseAcceptsPrivateVariants(t *testing.T) {
 	for _, includePrivate := range []bool{false, true} {
 		t.Run(map[bool]string{false: "without-private", true: "with-private"}[includePrivate], func(t *testing.T) {
 			builder := new(netipx.IPSetBuilder)

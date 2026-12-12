@@ -846,7 +846,7 @@ func openValidatedMMDB(path, databaseType string) (*maxminddb.Reader, error) {
 	return reader, nil
 }
 
-// validateCNDatabaseMode 支持严格校验 PRIVATE 状态，或接受完整/不含 PRIVATE 的历史数据库。
+// inspectCNDatabase 检查 CN 数据库记录并统计地址族与 PRIVATE 状态。
 type cnDatabaseStats struct {
 	hasCN, hasIPv4, hasIPv6 bool
 	hasPrivateIPv4, hasPrivateIPv6 bool
