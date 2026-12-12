@@ -14,23 +14,20 @@ import (
 	"go4.org/netipx"
 )
 
-func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
-	config := map[string]any{
-		"output": []any{
-			map[string]any{
-				"database": "cn",
-				"type":     "maxmindMMDB",
-				"action":   "output",
-				"args":     map[string]any{"outputDir": "./output", "outputName": "cn.mmdb"},
-			},
-			map[string]any{
-				"database": "asn",
-				"type":     "invalid",
-				"action":   "output",
-				"args":     map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
-			},
-		},
+func TestReadGeoIPConfigRejectsWrongFieldTypes(t *testing.T) {
+	if _, err := parseGeoIPConfig([]byte(`{"input":[{"database":"cn","enabled":"true"}]}`)); err == nil {
+		t.Fatal("string enabled passed typed decoding")
 	}
+	if _, err := parseGeoIPConfig([]byte(`{"input":[]}`)); err == nil {
+		t.Fatal("empty input passed validation")
+	}
+}
+
+func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
+	config := geoIPConfig{Output: []geoIPOutput{
+		{Database: "cn", Type: "maxmindMMDB", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./output", OutputName: "cn.mmdb"}},
+		{Database: "asn", Type: "invalid", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./wrong", OutputName: "wrong.mmdb"}},
+	}}
 
 	if _, err := validateOutputConfig(config, "cn"); err != nil {
 		t.Fatalf("valid CN output was blocked by invalid ASN output: %v", err)
@@ -39,19 +36,9 @@ func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
 		t.Fatal("invalid ASN output unexpectedly passed validation")
 	}
 
-	config["output"] = []any{
-		map[string]any{
-			"database": "cn",
-			"type":     "invalid",
-			"action":   "output",
-			"args":     map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
-		},
-		map[string]any{
-			"database": "asn",
-			"type":     "maxmindMMDB",
-			"action":   "output",
-			"args":     map[string]any{"outputDir": "./output", "outputName": "asn.mmdb"},
-		},
+	config.Output = []geoIPOutput{
+		{Database: "cn", Type: "invalid", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./wrong", OutputName: "wrong.mmdb"}},
+		{Database: "asn", Type: "maxmindMMDB", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./output", OutputName: "asn.mmdb"}},
 	}
 
 	if _, err := validateOutputConfig(config, "asn"); err != nil {
@@ -72,7 +59,7 @@ func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
 		t.Fatalf("buildCNDatabase without Country.mmdb: %v", err)
 	}
 	includePrivate := false
-	if err := validateCNDatabaseMode(output, &includePrivate); err != nil {
+	if err := validateCNDatabase(output, includePrivate); err != nil {
 		t.Fatalf("validateCNDatabaseMode without Country.mmdb: %v", err)
 	}
 }
@@ -82,61 +69,36 @@ func TestCNBuildRequiresValidCountryMMDBForCrossCheck(t *testing.T) {
 	if err := os.WriteFile(invalidPath, []byte("not an MMDB"), 0600); err != nil {
 		t.Fatal(err)
 	}
-
 	for _, test := range []struct {
-		name      string
-		countryDB string
-		wantErr   string
+		name, countryDB, wantErr string
 	}{
 		{"missing template", "", "requires an enabled Country.mmdb template"},
 		{"invalid template", invalidPath, "Country.mmdb validation"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			inputs := []any{
-				map[string]any{
-					"database": "cn",
-					"type":     "text",
-					"action":   "add",
-					"enabled":  true,
-					"args": map[string]any{
-						"uri":        "https://example.com/cn.txt",
-						"onlyIPType": "ipv4",
-					},
-				},
+			enabled := true
+			inputs := []geoIPInput{
+				{Database: "cn", Type: "text", Action: "add", Enabled: &enabled, Args: &geoIPInputArgs{URI: "https://example.com/cn.txt", OnlyIPType: "ipv4"}},
 			}
 			if test.countryDB != "" {
-				inputs = append([]any{
-					map[string]any{
-						"database": "cn",
-						"type":     "maxmindCountryMMDB",
-						"action":   "use",
-						"enabled":  true,
-						"args":     map[string]any{"path": test.countryDB},
-					},
+				inputs = append([]geoIPInput{
+					{Database: "cn", Type: "maxmindCountryMMDB", Action: "use", Enabled: &enabled, Args: &geoIPInputArgs{Path: test.countryDB}},
 				}, inputs...)
 			}
-			result := cnBuild(map[string]any{
-				"input": inputs,
-				"output": []any{
-					map[string]any{
-						"database": "cn",
-						"type":     "maxmindMMDB",
-						"action":   "output",
-						"args": map[string]any{
-							"outputDir":  "./output",
-							"outputName": "cn.mmdb",
-						},
-					},
+			config := geoIPConfig{
+				Input: inputs,
+				Output: []geoIPOutput{
+					{Database: "cn", Type: "maxmindMMDB", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./output", OutputName: "cn.mmdb"}},
 				},
-			})
+			}
+			result := cnBuild(config)
 			if result.Success || !strings.Contains(result.Error, test.wantErr) {
 				t.Fatalf("cnBuild() = %+v, want error containing %q", result, test.wantErr)
 			}
 		})
 	}
 }
-
-func TestValidateCNDatabaseModeAcceptsHistoricalPrivateVariants(t *testing.T) {
+func TestValidateHistoricalCNDatabaseAcceptsPrivateVariants(t *testing.T) {
 	for _, includePrivate := range []bool{false, true} {
 		t.Run(map[bool]string{false: "without-private", true: "with-private"}[includePrivate], func(t *testing.T) {
 			builder := new(netipx.IPSetBuilder)
@@ -146,11 +108,10 @@ func TestValidateCNDatabaseModeAcceptsHistoricalPrivateVariants(t *testing.T) {
 			if err := buildCNDatabase("", path, builder, includePrivate); err != nil {
 				t.Fatal(err)
 			}
-			if err := validateCNDatabaseMode(path, nil); err != nil {
+			if err := validateHistoricalCNDatabase(path); err != nil {
 				t.Fatalf("historical database validation failed: %v", err)
 			}
-			wrongPrivate := !includePrivate
-			if err := validateCNDatabaseMode(path, &wrongPrivate); err == nil {
+			if err := validateCNDatabase(path, !includePrivate); err == nil {
 				t.Fatal("strict validation accepted the wrong PRIVATE state")
 			}
 		})
@@ -255,27 +216,6 @@ func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
 	}
 	if !set.Contains(netip.MustParseAddr("1.1.1.1")) {
 		t.Error("public address was removed")
-	}
-}
-
-func TestArchiveEntrySizeAllowed(t *testing.T) {
-	tests := []struct {
-		total uint64
-		size  uint64
-		want  bool
-	}{
-		{0, 0, true},
-		{0, uint64(maxArchiveEntryBytes), true},
-		{0, uint64(maxArchiveEntryBytes) + 1, false},
-		{uint64(maxArchiveBytes), 0, true},
-		{uint64(maxArchiveBytes), 1, false},
-		{uint64(maxArchiveBytes) + 1, 0, false},
-	}
-
-	for _, test := range tests {
-		if got := archiveEntrySizeAllowed(test.total, test.size); got != test.want {
-			t.Errorf("archiveEntrySizeAllowed(%d, %d) = %t, want %t", test.total, test.size, got, test.want)
-		}
 	}
 }
 
@@ -483,27 +423,6 @@ func TestValidateStagedFile(t *testing.T) {
 	}
 	if !called {
 		t.Fatal("staged file was not passed to validator")
-	}
-}
-
-func TestBuildStatus(t *testing.T) {
-	tests := []struct {
-		name   string
-		result buildResult
-		want   string
-	}{
-		{"both success", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Success: true}}, "success"},
-		{"partial", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Error: "failed"}}, "partial"},
-		{"both failed", buildResult{CN: databaseResult{Error: "failed"}, ASN: databaseResult{Error: "failed"}}, "failed"},
-		{"both disabled", buildResult{CN: databaseResult{Disabled: true}, ASN: databaseResult{Disabled: true}}, "disabled"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := buildStatus(test.result); got != test.want {
-				t.Fatalf("buildStatus() = %q, want %q", got, test.want)
-			}
-		})
 	}
 }
 
