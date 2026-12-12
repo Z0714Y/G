@@ -196,7 +196,7 @@ func cnBuild(config map[string]any) databaseResult {
 	seenTextSources := make(map[string]struct{}, len(inputs))
 	hasCSV, hasPriv, hasCountryDB := false, false, false
 	hasEnabledInput, hasInvalidEnabled := false, false
-	cnDB, cnURL, csvArchive, csvURL := "", "", "", ""
+	cnDB, csvArchive := "", ""
 	for i, raw := range inputs {
 		entry, ok := raw.(map[string]any)
 		if !ok {
@@ -235,7 +235,6 @@ func cnBuild(config map[string]any) databaseResult {
 				continue
 			}
 			cnDB, _ = args["path"].(string)
-			cnURL, _ = args["url"].(string)
 			if cnDB == "" {
 				fmt.Fprintln(os.Stderr, "CN Country MMDB config skipped: path is missing")
 				continue
@@ -257,7 +256,6 @@ func cnBuild(config map[string]any) databaseResult {
 			}
 			hasCSV = true
 			csvArchive = archive
-			csvURL, _ = args["url"].(string)
 			for n, key := range []string{"country", "ipv4", "ipv6"} {
 				if value, ok := args[key].(string); ok && value != "" {
 					paths[n] = value
@@ -312,16 +310,11 @@ func cnBuild(config map[string]any) databaseResult {
 	if err != nil {
 		return fail(err)
 	}
-	// Country.mmdb 仅作为国家记录模板，不再是 CN 网段构建的硬性依赖。
-	// 下载或校验失败时清空路径，避免误用目录中残留的旧文件。
+	// Country.mmdb 仅作为国家记录模板，不是 CN 网段构建的硬性依赖。
+	// 文件由工作流暂存；校验失败时清空路径，避免误用残留文件。
 	if hasCountryDB && cnDB != "" {
-		if cnURL != "" {
-			if err := validateStagedPrivateFile(cnURL, cnDB, validateCountryMMDB); err != nil {
-				fmt.Fprintf(os.Stderr, "CN Country MMDB skipped: download failed: %v\n", err)
-				cnDB = ""
-			}
-		} else if err := validateCountryMMDB(cnDB); err != nil {
-			fmt.Fprintf(os.Stderr, "CN Country MMDB skipped: validation failed: %v\n", err)
+		if err := validateStagedFile(cnDB, validateCountryMMDB); err != nil {
+			fmt.Fprintf(os.Stderr, "CN Country MMDB skipped: staged file validation failed: %v\n", err)
 			cnDB = ""
 		}
 	} else {
@@ -333,11 +326,7 @@ func cnBuild(config map[string]any) databaseResult {
 		extract := func(path string) error {
 			return extractCSVArchive(path, paths)
 		}
-		if csvURL != "" {
-			csvErr = validateStagedPrivateFile(csvURL, csvArchive, extract)
-		} else {
-			csvErr = extract(csvArchive)
-		}
+		csvErr = validateStagedFile(csvArchive, extract)
 		if csvErr != nil {
 			fmt.Fprintf(os.Stderr, "CN CSV archive skipped: %v\n", csvErr)
 			hasCSV = false
@@ -897,8 +886,16 @@ func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
 		if !strings.EqualFold(strings.TrimSpace(country.ISOCode), "CN") {
 			continue
 		}
-		result := mmdbtype.Map{"country": countryRecord(country)}
-		continent := mmdbtype.Map{}
+		registeredCountry := record.RegisteredCountry
+		if registeredCountry.ISOCode == "" {
+			registeredCountry = country
+		}
+		fallback := fallbackChinaRecord()
+		result := mmdbtype.Map{
+			"country":            countryRecord(country),
+			"registered_country": countryRecord(registeredCountry),
+		}
+		continent := fallback["continent"].(mmdbtype.Map)
 		if record.Continent.Code != "" {
 			continent["code"] = mmdbtype.String(record.Continent.Code)
 		}
@@ -908,9 +905,7 @@ func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
 		if record.Continent.GeoNameID > 0 {
 			continent["geoname_id"] = mmdbtype.Uint32(uint32(record.Continent.GeoNameID))
 		}
-		if len(continent) > 0 {
-			result["continent"] = continent
-		}
+		result["continent"] = continent
 		return result, nil
 	}
 	return nil, errors.New("Country.mmdb contains no CN record")
@@ -1069,7 +1064,7 @@ func asnBuild(config map[string]any) databaseResult {
 	if !ok {
 		return fail(errors.New("config.json: input must be an array"))
 	}
-	source, sourceURL := "", ""
+	source := ""
 	found, disabled := false, false
 	for i, raw := range inputs {
 		entry, ok := raw.(map[string]any)
@@ -1096,7 +1091,6 @@ func asnBuild(config map[string]any) databaseResult {
 		}
 		args, _ := entry["args"].(map[string]any)
 		source, _ = args["path"].(string)
-		sourceURL, _ = args["url"].(string)
 		if entry["type"] != "maxmindMMDB" || entry["action"] != "copy" || source == "" {
 			return fail(errors.New("config.json: ASN input must define a maxmindMMDB copy path"))
 		}
@@ -1111,12 +1105,8 @@ func asnBuild(config map[string]any) databaseResult {
 	if err != nil {
 		return fail(err)
 	}
-	if sourceURL != "" {
-		if err := validateStagedPrivateFile(sourceURL, source, validateASNDatabase); err != nil {
-			return fail(fmt.Errorf("ASN.mmdb download: %w", err))
-		}
-	} else if err := validateASNDatabase(source); err != nil {
-		return fail(fmt.Errorf("ASN.mmdb: %w", err))
+	if err := validateStagedFile(source, validateASNDatabase); err != nil {
+		return fail(fmt.Errorf("ASN.mmdb staged file validation: %w", err))
 	}
 	target := filepath.Join(output.OutputDir, output.OutputName)
 	if err := copyFile(source, target); err != nil {
@@ -1220,35 +1210,24 @@ func validateCountryMMDB(path string) error {
 	return nil
 }
 
-// --- 私有 MaxMind 文件校验 ---
-// validateStagedPrivateFile 校验工作流预先暂存的私有 MaxMind 文件。
-func validatePrivateSourceURL(uri string) error {
-	parsedURL, err := url.Parse(uri)
-	if err != nil || parsedURL.Scheme != "https" || !strings.EqualFold(parsedURL.Host, "raw.githubusercontent.com") || parsedURL.User != nil {
-		return errors.New("private source URL must use raw.githubusercontent.com over HTTPS")
-	}
-	return nil
-}
-
-func validateStagedPrivateFile(uri, path string, prepare func(string) error) error {
-	if err := validatePrivateSourceURL(uri); err != nil {
-		return err
-	}
+// --- 工作流暂存文件校验 ---
+// validateStagedFile 检查工作流暂存的私有 MaxMind 文件并执行内容校验。
+func validateStagedFile(path string, prepare func(string) error) error {
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("private source %s is unavailable: %w", filepath.Base(path), err)
+		return fmt.Errorf("staged source %s is unavailable: %w", filepath.Base(path), err)
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxPrivateSourceBytes {
-		return fmt.Errorf("private source %s has an invalid size or type", filepath.Base(path))
+		return fmt.Errorf("staged source %s has an invalid size or type", filepath.Base(path))
 	}
 	if err := prepare(path); err != nil {
-		return fmt.Errorf("private source validation: %w", err)
+		return fmt.Errorf("staged source validation: %w", err)
 	}
 	return nil
 }
 
 func fetchSource(uri, token string, maxBytes int64) ([]byte, error) {
-	body, status, err := fetchHTTP(uri, token, nil, maxBytes)
+	body, status, err := fetchHTTP(uri, token, maxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -1266,7 +1245,7 @@ func fetchSource(uri, token string, maxBytes int64) ([]byte, error) {
 }
 
 // fetchHTTP 统一处理 HTTPS GET、鉴权、响应大小限制和临时错误重试。
-func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, int, error) {
+func fetchHTTP(uri, token string, maxBytes int64) ([]byte, int, error) {
 	parsedURL, err := url.Parse(uri)
 	if err != nil || parsedURL.Scheme != "https" || parsedURL.Hostname() == "" || parsedURL.User != nil {
 		return nil, 0, errors.New("request URL must be a valid HTTPS URL without user information")
@@ -1282,11 +1261,6 @@ func fetchHTTP(uri, token string, headers http.Header, maxBytes int64) ([]byte, 
 			return nil, 0, err
 		}
 		req.Header.Set("User-Agent", "GeoIP/1.0")
-		for key, values := range headers {
-			for _, value := range values {
-				req.Header.Add(key, value)
-			}
-		}
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -2212,7 +2186,7 @@ func branchSHA(repo string) (string, bool, error) {
 
 func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
 	sourceURL := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
-	data, status, err := fetchHTTP(sourceURL, os.Getenv("GH_TOKEN"), nil, maxDatabaseBytes)
+	data, status, err := fetchHTTP(sourceURL, os.Getenv("GH_TOKEN"), maxDatabaseBytes)
 	if err != nil {
 		return nil, false, err
 	}
