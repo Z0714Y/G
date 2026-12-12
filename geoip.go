@@ -2090,9 +2090,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 		}
 	}
 
-	var release githubRelease
-	tag := ""
-	created := false
 	if !forceUpdate && latest != nil {
 		same, err := releaseAssetsMatch(repo, *latest, databases)
 		if err != nil {
@@ -2104,7 +2101,7 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 	}
 
 	now := time.Now().In(time.FixedZone("CST", 8*60*60))
-	tag = nextReleaseTag(releases, now)
+	tag := nextReleaseTag(releases, now)
 	notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
 	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
 		data := databases[name]
