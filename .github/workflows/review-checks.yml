@@ -22,7 +22,7 @@ jobs:
           cache: true
 
       - name: Check Go formatting
-        run: gofmt -d geoip_test.go
+        run: test -z "$(gofmt -l .)"
 
       - name: Run tests
         run: go test ./...
