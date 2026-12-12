@@ -310,16 +310,12 @@ func cnBuild(config map[string]any) databaseResult {
 	if err != nil {
 		return fail(err)
 	}
-	// Country.mmdb 仅作为国家记录模板，不是 CN 网段构建的硬性依赖。
-	// 文件由工作流暂存；校验失败时清空路径，避免误用残留文件。
-	if hasCountryDB && cnDB != "" {
-		if err := validateStagedFile(cnDB, validateCountryMMDB); err != nil {
-			fmt.Fprintf(os.Stderr, "CN Country MMDB skipped: staged file validation failed: %v\n", err)
-			cnDB = ""
-		}
-	} else {
-		fmt.Fprintln(os.Stderr, "CN Country MMDB skipped: no usable template configured")
-		cnDB = ""
+	// Country.mmdb 是第三方 CN 网段交叉校验的必要基准，缺失或无效时必须终止 CN 构建。
+	if !hasCountryDB || cnDB == "" {
+		return fail(errors.New("config.json: CN build requires an enabled Country.mmdb template"))
+	}
+	if err := validateStagedFile(cnDB, validateCountryMMDB); err != nil {
+		return fail(fmt.Errorf("CN Country.mmdb validation: %w", err))
 	}
 	if hasCSV {
 		var csvErr error
@@ -411,16 +407,12 @@ func cnBuild(config map[string]any) databaseResult {
 	if err != nil {
 		return fail(fmt.Errorf("CN text source set: %w", err))
 	}
-	if cnDB != "" {
-		before := len(textSet.Prefixes())
-		textSet, err = filterNonChinaPrefixes(textSet, cnDB)
-		if err != nil {
-			return fail(fmt.Errorf("CN text source cross-check: %w", err))
-		}
-		fmt.Printf("CN text source cross-check: prefixes=%d, retained=%d\n", before, len(textSet.Prefixes()))
-	} else {
-		fmt.Fprintln(os.Stderr, "CN text source cross-check skipped: Country.mmdb unavailable")
+	before := len(textSet.Prefixes())
+	textSet, err = filterNonChinaPrefixes(textSet, cnDB)
+	if err != nil {
+		return fail(fmt.Errorf("CN text source cross-check: %w", err))
 	}
+	fmt.Printf("CN text source cross-check: prefixes=%d, retained=%d\n", before, len(textSet.Prefixes()))
 	bld.AddSet(textSet)
 
 	if err := processCNPrefixes(bld); err != nil {
@@ -1715,9 +1707,6 @@ func publishReleaseOnly() error {
 		}
 		databases[name] = data
 	}
-	if !hasCompleteSnapshot(databases) {
-		return errors.New("Release snapshot must contain both databases")
-	}
 	rebuilt := map[string]bool{
 		"cn.mmdb":  os.Getenv("CN_REBUILT") == "true",
 		"asn.mmdb": os.Getenv("ASN_REBUILT") == "true",
@@ -1902,7 +1891,7 @@ func downloadGitHubAsset(repo string, assetID int64) ([]byte, error) {
 }
 
 // createGitHubRelease 创建正式发行版，并将标签固定到 main 当前提交。
-func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
+func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
 	payload := map[string]any{
 		"tag_name": tag, "name": tag,
 		"body":             notes,
@@ -1911,33 +1900,31 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, bool, error) {
 		"prerelease":       false,
 	}
 	output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/releases", payload)
-	created := err == nil
 	if err != nil {
 		recovered, lookupErr := githubAPIRequest(http.MethodGet, "repos/"+repo+"/releases/tags/"+url.PathEscape(tag), nil)
 		if lookupErr != nil {
-			return githubRelease{}, false, err
+			return githubRelease{}, err
 		}
 		var existing githubRelease
 		if decodeErr := json.Unmarshal(recovered, &existing); decodeErr != nil {
-			return githubRelease{}, false, decodeErr
+			return githubRelease{}, decodeErr
 		}
 		if existing.TagName != tag || existing.Name != tag || existing.Body != notes || existing.Draft || existing.Prerelease {
-			return githubRelease{}, false, fmt.Errorf("Release tag %s exists but does not match this publication", tag)
+			return githubRelease{}, fmt.Errorf("Release tag %s exists but does not match this publication", tag)
 		}
 		output = recovered
-		created = true
 	}
 	var release githubRelease
 	if err := json.Unmarshal(output, &release); err != nil {
-		return githubRelease{}, false, err
+		return githubRelease{}, err
 	}
 	if release.TagName != tag || release.Name != tag || release.Body != notes || release.Draft || release.Prerelease {
-		return githubRelease{}, false, errors.New("GitHub returned a Release that does not match this publication")
+		return githubRelease{}, errors.New("GitHub returned a Release that does not match this publication")
 	}
 	if release.ID == 0 || release.UploadURL == "" {
-		return githubRelease{}, false, errors.New("GitHub returned an incomplete Release response")
+		return githubRelease{}, errors.New("GitHub returned an incomplete Release response")
 	}
-	return release, created, nil
+	return release, nil
 }
 
 // uploadReleaseAsset 上传附件；新发行版不允许存在重复文件。
@@ -2100,9 +2087,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 		}
 	}
 
-	var release githubRelease
-	tag := ""
-	created := false
 	if !forceUpdate && latest != nil {
 		same, err := releaseAssetsMatch(repo, *latest, databases)
 		if err != nil {
@@ -2114,7 +2098,7 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 	}
 
 	now := time.Now().In(time.FixedZone("CST", 8*60*60))
-	tag = nextReleaseTag(releases, now)
+	tag := nextReleaseTag(releases, now)
 	notes := fmt.Sprintf("Build time: %s", now.Format("2006-01-02 15:04:05 CST"))
 	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
 		data := databases[name]
@@ -2125,19 +2109,14 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 			notes += "\n" + name + ": retained from previous mmdb snapshot"
 		}
 	}
-	release, created, err = createGitHubRelease(repo, tag, notes)
+	release, err := createGitHubRelease(repo, tag, notes)
 	if err != nil {
 		return "failed", fmt.Errorf("create Release %s: %w", tag, err)
 	}
-	if forceUpdate && !created {
-		return "failed", fmt.Errorf("force update did not create a new Release: %s", tag)
-	}
 	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
 		if err := uploadReleaseAsset(release, repo, name, databases[name]); err != nil {
-			if created {
-				if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
-					return "failed: cleanup incomplete", fmt.Errorf("upload %s: %v; cleanup: %w", name, err, cleanupErr)
-				}
+			if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
+				return "failed: cleanup incomplete", fmt.Errorf("upload %s: %v; cleanup: %w", name, err, cleanupErr)
 			}
 			return "failed", fmt.Errorf("upload %s to Release %s: %w", name, tag, err)
 		}
