@@ -807,7 +807,12 @@ func countryOf(record geoip2.Country) geoip2.CountryRecord {
 	if record.RegisteredCountry.ISOCode != "" {
 		return record.RegisteredCountry
 	}
-	return record.RepresentedCountry
+	return geoip2.CountryRecord{
+		Names:             record.RepresentedCountry.Names,
+		ISOCode:           record.RepresentedCountry.ISOCode,
+		GeoNameID:         record.RepresentedCountry.GeoNameID,
+		IsInEuropeanUnion: record.RepresentedCountry.IsInEuropeanUnion,
+	}
 }
 
 func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {

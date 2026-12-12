@@ -59,7 +59,7 @@ func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
 		t.Fatalf("buildCNDatabase without Country.mmdb: %v", err)
 	}
 	includePrivate := false
-	if err := validateCNDatabaseMode(output, &includePrivate); err != nil {
+	if err := validateCNDatabase(output, includePrivate); err != nil {
 		t.Fatalf("validateCNDatabaseMode without Country.mmdb: %v", err)
 	}
 }
@@ -69,60 +69,35 @@ func TestCNBuildRequiresValidCountryMMDBForCrossCheck(t *testing.T) {
 	if err := os.WriteFile(invalidPath, []byte("not an MMDB"), 0600); err != nil {
 		t.Fatal(err)
 	}
-
 	for _, test := range []struct {
-		name      string
-		countryDB string
-		wantErr   string
+		name, countryDB, wantErr string
 	}{
 		{"missing template", "", "requires an enabled Country.mmdb template"},
 		{"invalid template", invalidPath, "Country.mmdb validation"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			inputs := []any{
-				map[string]any{
-					"database": "cn",
-					"type":     "text",
-					"action":   "add",
-					"enabled":  true,
-					"args": map[string]any{
-						"uri":        "https://example.com/cn.txt",
-						"onlyIPType": "ipv4",
-					},
-				},
+			enabled := true
+			inputs := []geoIPInput{
+				{Database: "cn", Type: "text", Action: "add", Enabled: &enabled, Args: &geoIPInputArgs{URI: "https://example.com/cn.txt", OnlyIPType: "ipv4"}},
 			}
 			if test.countryDB != "" {
-				inputs = append([]any{
-					map[string]any{
-						"database": "cn",
-						"type":     "maxmindCountryMMDB",
-						"action":   "use",
-						"enabled":  true,
-						"args":     map[string]any{"path": test.countryDB},
-					},
+				inputs = append([]geoIPInput{
+					{Database: "cn", Type: "maxmindCountryMMDB", Action: "use", Enabled: &enabled, Args: &geoIPInputArgs{Path: test.countryDB}},
 				}, inputs...)
 			}
-			result := cnBuild(map[string]any{
-				"input": inputs,
-				"output": []any{
-					map[string]any{
-						"database": "cn",
-						"type":     "maxmindMMDB",
-						"action":   "output",
-						"args": map[string]any{
-							"outputDir":  "./output",
-							"outputName": "cn.mmdb",
-						},
-					},
+			config := geoIPConfig{
+				Input: inputs,
+				Output: []geoIPOutput{
+					{Database: "cn", Type: "maxmindMMDB", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./output", OutputName: "cn.mmdb"}},
 				},
-			})
+			}
+			result := cnBuild(config)
 			if result.Success || !strings.Contains(result.Error, test.wantErr) {
 				t.Fatalf("cnBuild() = %+v, want error containing %q", result, test.wantErr)
 			}
 		})
 	}
 }
-
 func TestValidateHistoricalCNDatabaseAcceptsPrivateVariants(t *testing.T) {
 	for _, includePrivate := range []bool{false, true} {
 		t.Run(map[bool]string{false: "without-private", true: "with-private"}[includePrivate], func(t *testing.T) {
