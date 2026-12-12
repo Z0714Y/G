@@ -45,8 +45,6 @@ type buildResult struct {
 	ASN     databaseResult `json:"asn"`
 }
 
-
-
 // --- 全局限制与公共客户端 ---
 const (
 	maxSourceBytes        = 64 * 1024 * 1024
@@ -141,45 +139,52 @@ func run() error {
 // readGeoIPConfig 读取并解析统一数据库配置。
 // --- 数据库配置读取 ---
 type geoIPConfig struct {
-	Input []geoIPInput `json:"input"`
+	Input  []geoIPInput  `json:"input"`
 	Output []geoIPOutput `json:"output"`
 }
 type geoIPInput struct {
-	Database string `json:"database"`
-	Type string `json:"type"`
-	Action string `json:"action"`
-	Enabled *bool `json:"enabled"`
-	Args *geoIPInputArgs `json:"args"`
+	Database string          `json:"database"`
+	Type     string          `json:"type"`
+	Action   string          `json:"action"`
+	Enabled  *bool           `json:"enabled"`
+	Args     *geoIPInputArgs `json:"args"`
 }
 type geoIPInputArgs struct {
-	Path string `json:"path"`
-	Archive string `json:"archive"`
-	Country string `json:"country"`
-	IPv4 string `json:"ipv4"`
-	IPv6 string `json:"ipv6"`
-	URI string `json:"uri"`
+	Path       string `json:"path"`
+	Archive    string `json:"archive"`
+	Country    string `json:"country"`
+	IPv4       string `json:"ipv4"`
+	IPv6       string `json:"ipv6"`
+	URI        string `json:"uri"`
 	OnlyIPType string `json:"onlyIPType"`
-	Mark string `json:"mark"`
+	Mark       string `json:"mark"`
 }
 type geoIPOutput struct {
-	Database string `json:"database"`
-	Type string `json:"type"`
-	Action string `json:"action"`
-	Args *geoIPOutputArgs `json:"args"`
+	Database string           `json:"database"`
+	Type     string           `json:"type"`
+	Action   string           `json:"action"`
+	Args     *geoIPOutputArgs `json:"args"`
 }
 type geoIPOutputArgs struct {
-	OutputDir string `json:"outputDir"`
+	OutputDir  string `json:"outputDir"`
 	OutputName string `json:"outputName"`
 }
+
 func parseGeoIPConfig(data []byte) (geoIPConfig, error) {
 	var config geoIPConfig
-	if err := json.Unmarshal(data, &config); err != nil { return geoIPConfig{}, fmt.Errorf("config.json: %w", err) }
-	if len(config.Input) == 0 { return geoIPConfig{}, errors.New("config.json: input must be a non-empty array") }
+	if err := json.Unmarshal(data, &config); err != nil {
+		return geoIPConfig{}, fmt.Errorf("config.json: %w", err)
+	}
+	if len(config.Input) == 0 {
+		return geoIPConfig{}, errors.New("config.json: input must be a non-empty array")
+	}
 	return config, nil
 }
 func readGeoIPConfig() (geoIPConfig, error) {
 	data, err := os.ReadFile("config.json")
-	if err != nil { return geoIPConfig{}, err }
+	if err != nil {
+		return geoIPConfig{}, err
+	}
 	return parseGeoIPConfig(data)
 }
 
@@ -193,13 +198,17 @@ func cnBuild(config geoIPConfig) databaseResult {
 	hasEnabled, hasInvalid := false, false
 	cnDB, csvArchive := "", ""
 	for i, entry := range config.Input {
-		if entry.Database != "cn" { continue }
+		if entry.Database != "cn" {
+			continue
+		}
 		if entry.Enabled == nil {
 			hasInvalid = true
 			fmt.Fprintf(os.Stderr, "CN config input %d skipped: enabled must be a boolean\n", i)
 			continue
 		}
-		if !*entry.Enabled { continue }
+		if !*entry.Enabled {
+			continue
+		}
 		hasEnabled = true
 		args := entry.Args
 		if args == nil && entry.Type != "private" {
@@ -219,7 +228,11 @@ func cnBuild(config geoIPConfig) databaseResult {
 				continue
 			}
 			hasCSV, csvArchive = true, args.Archive
-			for n, value := range []string{args.Country, args.IPv4, args.IPv6} { if value != "" { paths[n] = value } }
+			for n, value := range []string{args.Country, args.IPv4, args.IPv6} {
+				if value != "" {
+					paths[n] = value
+				}
+			}
 		case "text":
 			uri, family := strings.TrimSpace(args.URI), args.OnlyIPType
 			if entry.Action != "add" || uri == "" || family != "ipv4" && family != "ipv6" {
@@ -227,25 +240,41 @@ func cnBuild(config geoIPConfig) databaseResult {
 				continue
 			}
 			key := entry.Type + "\x00" + family + "\x00" + uri
-			if _, ok := seen[key]; ok { fmt.Fprintf(os.Stderr, "CN duplicate source config %d skipped\n", i); continue }
+			if _, ok := seen[key]; ok {
+				fmt.Fprintf(os.Stderr, "CN duplicate source config %d skipped\n", i)
+				continue
+			}
 			seen[key] = struct{}{}
 			texts = append(texts, entry)
 		case "private":
-			if entry.Action != "add" || hasPriv { fmt.Fprintln(os.Stderr, "CN PRIVATE config skipped: invalid or duplicate input"); continue }
+			if entry.Action != "add" || hasPriv {
+				fmt.Fprintln(os.Stderr, "CN PRIVATE config skipped: invalid or duplicate input")
+				continue
+			}
 			hasPriv = true
 		default:
 			fmt.Fprintf(os.Stderr, "CN unsupported input type %q skipped\n", entry.Type)
 		}
 	}
 	if !hasEnabled {
-		if hasInvalid { return fail(errors.New("CN inputs are invalid; enabled state cannot be determined")) }
+		if hasInvalid {
+			return fail(errors.New("CN inputs are invalid; enabled state cannot be determined"))
+		}
 		return databaseResult{Disabled: true}
 	}
-	if !hasCSV && len(texts) == 0 { return fail(errors.New("config.json has no enabled CN data sources")) }
+	if !hasCSV && len(texts) == 0 {
+		return fail(errors.New("config.json has no enabled CN data sources"))
+	}
 	output, err := validateOutputConfig(config, "cn")
-	if err != nil { return fail(err) }
-	if !hasCountryDB || cnDB == "" { return fail(errors.New("config.json: CN build requires an enabled Country.mmdb template")) }
-	if err := validateStagedFile(cnDB, validateCountryMMDB); err != nil { return fail(fmt.Errorf("CN Country.mmdb validation: %w", err)) }
+	if err != nil {
+		return fail(err)
+	}
+	if !hasCountryDB || cnDB == "" {
+		return fail(errors.New("config.json: CN build requires an enabled Country.mmdb template"))
+	}
+	if err := validateStagedFile(cnDB, validateCountryMMDB); err != nil {
+		return fail(fmt.Errorf("CN Country.mmdb validation: %w", err))
+	}
 	if hasCSV {
 		if err := validateStagedFile(csvArchive, func(path string) error { return extractCSVArchive(path, paths) }); err != nil {
 			fmt.Fprintf(os.Stderr, "CN CSV archive skipped: %v\n", err)
@@ -256,41 +285,75 @@ func cnBuild(config geoIPConfig) databaseResult {
 	sourceCount4, sourceCount6 := 0, 0
 	if hasCSV {
 		count4, count6, err := parseMaxMindCountryCSV(paths, bld)
-		if err != nil { fmt.Fprintf(os.Stderr, "CN CSV source skipped: %v\n", err) } else {
-			if count4 > 0 { sourceCount4++ }
-			if count6 > 0 { sourceCount6++ }
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "CN CSV source skipped: %v\n", err)
+		} else {
+			if count4 > 0 {
+				sourceCount4++
+			}
+			if count6 > 0 {
+				sourceCount6++
+			}
 		}
 	}
 	for i, entry := range texts {
 		args := entry.Args
 		name := args.Mark
-		if name == "" { name = fmt.Sprintf("source-%d", i+1) }
+		if name == "" {
+			name = fmt.Sprintf("source-%d", i+1)
+		}
 		body, err := fetchSource(args.URI, "", maxSourceBytes)
-		if err != nil { fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err); continue }
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err)
+			continue
+		}
 		count, err := parseTextIPRanges(textBuilder, body, args.OnlyIPType)
-		if err != nil { fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err); continue }
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err)
+			continue
+		}
 		count4, count6 := 0, 0
-		if args.OnlyIPType == "ipv4" { count4 = count } else { count6 = count }
+		if args.OnlyIPType == "ipv4" {
+			count4 = count
+		} else {
+			count6 = count
+		}
 		fmt.Printf("CN source %s: IPv4=%d, IPv6=%d\n", name, count4, count6)
-		if count4 > 0 { sourceCount4++ }
-		if count6 > 0 { sourceCount6++ }
+		if count4 > 0 {
+			sourceCount4++
+		}
+		if count6 > 0 {
+			sourceCount6++
+		}
 	}
 	if sourceCount4 < minCNSourceCount || sourceCount6 < minCNSourceCount {
 		return fail(fmt.Errorf("insufficient CN source coverage: IPv4 sources=%d, IPv6 sources=%d, minimum=%d", sourceCount4, sourceCount6, minCNSourceCount))
 	}
 	textSet, err := textBuilder.IPSet()
-	if err != nil { return fail(fmt.Errorf("CN text source set: %w", err)) }
+	if err != nil {
+		return fail(fmt.Errorf("CN text source set: %w", err))
+	}
 	before := len(textSet.Prefixes())
 	textSet, err = filterNonChinaPrefixes(textSet, cnDB)
-	if err != nil { return fail(fmt.Errorf("CN text source cross-check: %w", err)) }
+	if err != nil {
+		return fail(fmt.Errorf("CN text source cross-check: %w", err))
+	}
 	fmt.Printf("CN text source cross-check: prefixes=%d, retained=%d\n", before, len(textSet.Prefixes()))
 	bld.AddSet(textSet)
-	if err := processCNPrefixes(bld); err != nil { return fail(fmt.Errorf("CN range processing: %w", err)) }
+	if err := processCNPrefixes(bld); err != nil {
+		return fail(fmt.Errorf("CN range processing: %w", err))
+	}
 	out := filepath.Join(output.OutputDir, output.OutputName)
-	if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil { return fail(fmt.Errorf("CN conversion: %w", err)) }
-	if err := validateCNDatabase(out, hasPriv); err != nil { return fail(fmt.Errorf("cn.mmdb validation: %w", err)) }
+	if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil {
+		return fail(fmt.Errorf("CN conversion: %w", err))
+	}
+	if err := validateCNDatabase(out, hasPriv); err != nil {
+		return fail(fmt.Errorf("cn.mmdb validation: %w", err))
+	}
 	hash, err := sha256File(out)
-	if err != nil { return fail(err) }
+	if err != nil {
+		return fail(err)
+	}
 	return databaseResult{Success: true, Path: out, SHA256: hash}
 }
 
@@ -302,15 +365,23 @@ type databaseOutput struct {
 // validateOutputConfig 按数据库标识读取输出配置，并限制输出位置和文件名。
 func validateOutputConfig(config geoIPConfig, database string) (databaseOutput, error) {
 	filename := map[string]string{"cn": "cn.mmdb", "asn": "asn.mmdb"}[database]
-	if filename == "" { return databaseOutput{}, fmt.Errorf("unsupported database %q", database) }
+	if filename == "" {
+		return databaseOutput{}, fmt.Errorf("unsupported database %q", database)
+	}
 	var output *geoIPOutput
 	for i := range config.Output {
 		entry := &config.Output[i]
-		if entry.Database != database { continue }
-		if output != nil { return databaseOutput{}, fmt.Errorf("config.json: duplicate %s output", database) }
+		if entry.Database != database {
+			continue
+		}
+		if output != nil {
+			return databaseOutput{}, fmt.Errorf("config.json: duplicate %s output", database)
+		}
 		output = entry
 	}
-	if output == nil { return databaseOutput{}, fmt.Errorf("config.json: missing %s output", database) }
+	if output == nil {
+		return databaseOutput{}, fmt.Errorf("config.json: missing %s output", database)
+	}
 	if output.Type != "maxmindMMDB" || output.Action != "output" || output.Args == nil {
 		return databaseOutput{}, fmt.Errorf("config.json: %s output must define maxmindMMDB output args", database)
 	}
@@ -346,10 +417,10 @@ func parseMaxMindCountryCSV(paths [3]string, bld *netipx.IPSetBuilder) (int, int
 			break
 		}
 		if err != nil {
-				return 0, 0, err
+			return 0, 0, err
 		}
 		if len(row) < 5 {
-				return 0, 0, errors.New("invalid locations CSV row")
+			return 0, 0, errors.New("invalid locations CSV row")
 		}
 		id, code := strings.TrimSpace(row[0]), strings.ToUpper(strings.TrimSpace(row[4]))
 		if id != "" && code != "" {
@@ -518,8 +589,6 @@ func parseTextIPRanges(bld *netipx.IPSetBuilder, data []byte, family string) (in
 	return valid, nil
 }
 
-
-
 // parsePrefix 支持 CIDR 和单个 IP 地址，并规范化映射 IPv4 地址、清除网段中的主机位。
 func parsePrefix(line string) (netip.Prefix, error) {
 	line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
@@ -560,33 +629,44 @@ func processCNPrefixes(bld *netipx.IPSetBuilder) error {
 	return nil
 }
 
-type privateIPSets struct { reserved, writer *netipx.IPSet }
+type privateIPSets struct{ reserved, writer *netipx.IPSet }
 
 var loadPrivateIPSets = sync.OnceValues(func() (privateIPSets, error) {
 	reservedBuilder := new(netipx.IPSetBuilder)
 	for _, value := range privateCIDRs {
 		pfx, err := netip.ParsePrefix(value)
-		if err != nil { return privateIPSets{}, err }
+		if err != nil {
+			return privateIPSets{}, err
+		}
 		reservedBuilder.AddPrefix(pfx)
 	}
 	for _, value := range globallyReachableCIDRs {
 		pfx, err := netip.ParsePrefix(value)
-		if err != nil { return privateIPSets{}, err }
+		if err != nil {
+			return privateIPSets{}, err
+		}
 		reservedBuilder.RemovePrefix(pfx)
 	}
 	reserved, err := reservedBuilder.IPSet()
-	if err != nil { return privateIPSets{}, err }
+	if err != nil {
+		return privateIPSets{}, err
+	}
 	writerBuilder := new(netipx.IPSetBuilder)
 	writerBuilder.AddSet(reserved)
 	for _, value := range writerAliasedCIDRs {
 		pfx, err := netip.ParsePrefix(value)
-		if err != nil { return privateIPSets{}, err }
+		if err != nil {
+			return privateIPSets{}, err
+		}
 		writerBuilder.RemovePrefix(pfx)
 	}
 	writer, err := writerBuilder.IPSet()
-	if err != nil { return privateIPSets{}, err }
+	if err != nil {
+		return privateIPSets{}, err
+	}
 	return privateIPSets{reserved: reserved, writer: writer}, nil
 })
+
 func reservedIPSet() (*netipx.IPSet, error) {
 	sets, err := loadPrivateIPSets()
 	return sets.reserved, err
@@ -721,8 +801,12 @@ func fallbackChinaRecord() mmdbtype.Map {
 }
 
 func countryOf(record geoip2.Country) geoip2.CountryRecord {
-	if record.Country.ISOCode != "" { return record.Country }
-	if record.RegisteredCountry.ISOCode != "" { return record.RegisteredCountry }
+	if record.Country.ISOCode != "" {
+		return record.Country
+	}
+	if record.RegisteredCountry.ISOCode != "" {
+		return record.RegisteredCountry
+	}
 	return record.RepresentedCountry
 }
 
@@ -756,7 +840,7 @@ func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
 		}
 		if len(continent) == 0 {
 			continent = mmdbtype.Map{
-				"code": mmdbtype.String("AS"),
+				"code":  mmdbtype.String("AS"),
 				"names": mmdbtype.Map{"en": mmdbtype.String("Asia"), "zh-CN": mmdbtype.String("亚洲")},
 			}
 		}
@@ -848,17 +932,22 @@ func openValidatedMMDB(path, databaseType string) (*maxminddb.Reader, error) {
 
 // inspectCNDatabase 检查 CN 数据库记录并统计地址族与 PRIVATE 状态。
 type cnDatabaseStats struct {
-	hasCN, hasIPv4, hasIPv6 bool
+	hasCN, hasIPv4, hasIPv6        bool
 	hasPrivateIPv4, hasPrivateIPv6 bool
 }
+
 func inspectCNDatabase(path string) (cnDatabaseStats, error) {
 	reader, err := openValidatedMMDB(path, "GeoLite2-Country")
-	if err != nil { return cnDatabaseStats{}, err }
+	if err != nil {
+		return cnDatabaseStats{}, err
+	}
 	defer reader.Close()
 	var stats cnDatabaseStats
 	for network := range reader.Networks() {
 		var record geoip2.Country
-		if err := network.Decode(&record); err != nil { return stats, err }
+		if err := network.Decode(&record); err != nil {
+			return stats, err
+		}
 		code := strings.ToUpper(record.Country.ISOCode)
 		is4, is6 := network.Prefix().Addr().Is4(), network.Prefix().Addr().Is6()
 		switch code {
@@ -874,7 +963,9 @@ func inspectCNDatabase(path string) (cnDatabaseStats, error) {
 }
 func validateCNDatabase(path string, includePrivate bool) error {
 	stats, err := inspectCNDatabase(path)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	invalidPrivate := stats.hasPrivateIPv4 != stats.hasPrivateIPv6 ||
 		includePrivate && (!stats.hasPrivateIPv4 || !stats.hasPrivateIPv6) ||
 		!includePrivate && (stats.hasPrivateIPv4 || stats.hasPrivateIPv6)
@@ -884,10 +975,13 @@ func validateCNDatabase(path string, includePrivate bool) error {
 	}
 	return nil
 }
+
 // validateHistoricalCNDatabase 接受历史版本中完整存在或完全不存在 PRIVATE 记录的数据库。
 func validateHistoricalCNDatabase(path string) error {
 	stats, err := inspectCNDatabase(path)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	if !stats.hasCN || !stats.hasIPv4 || !stats.hasIPv6 || stats.hasPrivateIPv4 != stats.hasPrivateIPv6 {
 		return fmt.Errorf("historical CN MMDB records are incomplete: CN=%t, IPv4=%t, IPv6=%t, PRIVATE IPv4=%t, PRIVATE IPv6=%t",
 			stats.hasCN, stats.hasIPv4, stats.hasIPv6, stats.hasPrivateIPv4, stats.hasPrivateIPv6)
@@ -925,26 +1019,49 @@ func asnBuild(config geoIPConfig) databaseResult {
 	var source string
 	found, disabled := false, false
 	for _, entry := range config.Input {
-		if entry.Database != "asn" { continue }
-		if found { return fail(errors.New("config.json: duplicate ASN input")) }
+		if entry.Database != "asn" {
+			continue
+		}
+		if found {
+			return fail(errors.New("config.json: duplicate ASN input"))
+		}
 		found = true
-		if entry.Enabled == nil { return fail(errors.New("config.json: ASN input enabled must be a boolean")) }
-		if !*entry.Enabled { disabled = true; continue }
+		if entry.Enabled == nil {
+			return fail(errors.New("config.json: ASN input enabled must be a boolean"))
+		}
+		if !*entry.Enabled {
+			disabled = true
+			continue
+		}
 		if entry.Type != "maxmindMMDB" || entry.Action != "copy" || entry.Args == nil || entry.Args.Path == "" {
 			return fail(errors.New("config.json: ASN input must define a maxmindMMDB copy path"))
 		}
 		source = entry.Args.Path
 	}
-	if !found { return fail(errors.New("config.json: missing ASN input")) }
-	if disabled { return databaseResult{Disabled: true} }
+	if !found {
+		return fail(errors.New("config.json: missing ASN input"))
+	}
+	if disabled {
+		return databaseResult{Disabled: true}
+	}
 	output, err := validateOutputConfig(config, "asn")
-	if err != nil { return fail(err) }
-	if err := validateStagedFile(source, validateASNDatabase); err != nil { return fail(fmt.Errorf("ASN.mmdb staged file validation: %w", err)) }
+	if err != nil {
+		return fail(err)
+	}
+	if err := validateStagedFile(source, validateASNDatabase); err != nil {
+		return fail(fmt.Errorf("ASN.mmdb staged file validation: %w", err))
+	}
 	target := filepath.Join(output.OutputDir, output.OutputName)
-	if err := copyFile(source, target); err != nil { return fail(err) }
-	if err := validateASNDatabase(target); err != nil { return fail(fmt.Errorf("ASN output validation: %w", err)) }
+	if err := copyFile(source, target); err != nil {
+		return fail(err)
+	}
+	if err := validateASNDatabase(target); err != nil {
+		return fail(fmt.Errorf("ASN output validation: %w", err))
+	}
 	hash, err := sha256File(target)
-	if err != nil { return fail(err) }
+	if err != nil {
+		return fail(err)
+	}
 	return databaseResult{Success: true, Path: target, SHA256: hash}
 }
 
@@ -1241,13 +1358,20 @@ func writeJobSummary(result buildResult) {
 
 	success, failed := 0, 0
 	for _, item := range []databaseResult{result.CN, result.ASN} {
-		if item.Success { success++ } else if !item.Disabled { failed++ }
+		if item.Success {
+			success++
+		} else if !item.Disabled {
+			failed++
+		}
 	}
 	status := "disabled"
 	switch {
-	case success > 0 && failed > 0: status = "partial"
-	case success > 0: status = "success"
-	case failed > 0: status = "failed"
+	case success > 0 && failed > 0:
+		status = "partial"
+	case success > 0:
+		status = "success"
+	case failed > 0:
+		status = "failed"
 	}
 	fmt.Fprintf(file, "## GeoIP\n\n- Status: `%s`\n- Trigger: `%s`\n", status, result.Trigger)
 	for _, item := range []struct {
@@ -1481,6 +1605,7 @@ func publish(result buildResult, forceUpdate bool) error {
 	}
 	return nil
 }
+
 // publishReleaseOnly 在 mmdb 分支成功更新后发布同一份完整快照。
 func publishReleaseOnly() error {
 	repo := os.Getenv("GITHUB_REPOSITORY")

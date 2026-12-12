@@ -15,8 +15,12 @@ import (
 )
 
 func TestReadGeoIPConfigRejectsWrongFieldTypes(t *testing.T) {
-	if _, err := parseGeoIPConfig([]byte(`{"input":[{"database":"cn","enabled":"true"}]}`)); err == nil { t.Fatal("string enabled passed typed decoding") }
-	if _, err := parseGeoIPConfig([]byte(`{"input":[]}`)); err == nil { t.Fatal("empty input passed validation") }
+	if _, err := parseGeoIPConfig([]byte(`{"input":[{"database":"cn","enabled":"true"}]}`)); err == nil {
+		t.Fatal("string enabled passed typed decoding")
+	}
+	if _, err := parseGeoIPConfig([]byte(`{"input":[]}`)); err == nil {
+		t.Fatal("empty input passed validation")
+	}
 }
 
 func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
@@ -240,8 +244,6 @@ func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
 	}
 }
 
-
-
 func TestValidateDatabaseFileRejectsCorruptHistory(t *testing.T) {
 	path := t.TempDir() + "/corrupt.mmdb"
 	if err := os.WriteFile(path, []byte("not an MMDB database"), 0600); err != nil {
@@ -448,8 +450,6 @@ func TestValidateStagedFile(t *testing.T) {
 		t.Fatal("staged file was not passed to validator")
 	}
 }
-
-
 
 func TestSHA256Consistency(t *testing.T) {
 	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
