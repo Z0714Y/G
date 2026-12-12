@@ -1707,9 +1707,6 @@ func publishReleaseOnly() error {
 		}
 		databases[name] = data
 	}
-	if !hasCompleteSnapshot(databases) {
-		return errors.New("Release snapshot must contain both databases")
-	}
 	rebuilt := map[string]bool{
 		"cn.mmdb":  os.Getenv("CN_REBUILT") == "true",
 		"asn.mmdb": os.Getenv("ASN_REBUILT") == "true",
