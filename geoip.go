@@ -1452,23 +1452,31 @@ func publish(result buildResult, forceUpdate bool) error {
   changed := make(map[string]bool, 2)
   successful := make(map[string][]byte, 2)
   rebuilt := make(map[string]bool, 2)
+  publicationStatus := make(map[string]string, 2)
   for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
     item := built[name]
     if !item.Success {
+      publicationStatus[name] = "disabled"
+      if !item.Disabled {
+        publicationStatus[name] = "build failed"
+      }
       continue
     }
     data, err := os.ReadFile(item.Path)
     if err != nil {
+      publicationStatus[name] = "skipped: cannot read build output"
       fmt.Fprintf(os.Stderr, "publication skipped for %s: cannot read build output: %v\n", name, err)
       continue
     }
     if sha256Bytes(data) != item.SHA256 {
+      publicationStatus[name] = "rejected: SHA-256 mismatch"
       fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\n", name)
       continue
     }
     if name == "cn.mmdb" && len(oldDatabases[name]) > 0 {
       previous, err := os.CreateTemp("", "geoip-previous-cn-*.mmdb")
       if err != nil {
+        publicationStatus[name] = "skipped: cannot create previous database snapshot"
         fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: %v\n", err)
         continue
       }
@@ -1477,6 +1485,7 @@ func publish(result buildResult, forceUpdate bool) error {
       closeErr := previous.Close()
       if writeErr != nil || closeErr != nil {
         os.Remove(previousPath)
+        publicationStatus[name] = "skipped: cannot stage previous database"
         fmt.Fprintln(os.Stderr, "CN coverage check skipped new database: cannot stage previous database")
         continue
       }
@@ -1484,10 +1493,12 @@ func publish(result buildResult, forceUpdate bool) error {
       os.Remove(previousPath)
       new4, new6, newErr := cnAddressCounts(item.Path)
       if oldErr != nil || newErr != nil {
+        publicationStatus[name] = "skipped: CN coverage could not be verified"
         fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: previous=%v current=%v\n", oldErr, newErr)
         continue
       }
       if coverageDropped(new4, old4) || coverageDropped(new6, old6) {
+        publicationStatus[name] = "rejected: CN address coverage dropped by more than 20%"
         fmt.Fprintf(os.Stderr, "CN build rejected: address coverage dropped by more than 20%% (IPv4 %s -> %s, IPv6 %s -> %s)\n", old4, new4, old6, new6)
         continue
       }
@@ -1495,6 +1506,10 @@ func publish(result buildResult, forceUpdate bool) error {
     changed[name] = item.SHA256 != oldHashes[name]
     successful[name] = data
     rebuilt[name] = true
+    publicationStatus[name] = "validated; unchanged"
+    if changed[name] {
+      publicationStatus[name] = "validated; changed"
+    }
   }
 
   snapshot := make(map[string][]byte, 2)
@@ -1554,7 +1569,7 @@ func publish(result buildResult, forceUpdate bool) error {
   if summaryPath != "" {
     file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
     if err == nil {
-      fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- mmdb branch: %s\n", forceUpdate, branchStatus)
+      fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- CN: %s\n- ASN: %s\n- mmdb branch: %s\n", forceUpdate, publicationStatus["cn.mmdb"], publicationStatus["asn.mmdb"], branchStatus)
       fmt.Fprintf(file, "- GitHub Release: %s\n", releaseStatus)
       file.Close()
     }
