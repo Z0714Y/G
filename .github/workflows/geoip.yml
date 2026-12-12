@@ -82,6 +82,7 @@ jobs:
           test -s cn.mmdb
           test -s asn.mmdb
           git init --object-format=sha256
+          test "$(git rev-parse --show-object-format)" = "sha256"
           git config --local user.name "github-actions[bot]"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b mmdb
@@ -119,10 +120,16 @@ jobs:
             git "$@"
           }
 
-          # 已有 GeoIP 分支则基于远端最新版本更新；首次运行则从 main 创建。
-          if git_auth -C r-repo fetch origin refs/heads/GeoIP; then
+          # 仅在远端分支确实不存在时创建 orphan 分支；其他查询错误必须终止。
+          if git_auth -C r-repo ls-remote --exit-code --heads origin GeoIP >/dev/null; then
+            git_auth -C r-repo fetch origin refs/heads/GeoIP
             git -C r-repo checkout -B GeoIP FETCH_HEAD
           else
+            status=$?
+            if [ "$status" -ne 2 ]; then
+              echo "::error::Unable to check whether R/GeoIP exists (git exit $status)."
+              exit "$status"
+            fi
             git -C r-repo checkout --orphan GeoIP
             git -C r-repo rm -rf --ignore-unmatch .
           fi
