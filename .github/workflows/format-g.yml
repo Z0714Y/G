@@ -11,10 +11,35 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Checkout
+      - name: Checkout G
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout private MaxMind sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Z0714Y/Y
+          ref: main
+          token: ${{ secrets.TOKEN }}
+          path: .private-source
+          sparse-checkout: |
+            Maxmind/Country.mmdb
+            Maxmind/GeoLite2-Country-CSV.zip
+            Maxmind/ASN.mmdb
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage private MaxMind sources
+        run: |
+          set -euo pipefail
+          mkdir -p private/Maxmind
+          cp .private-source/Maxmind/Country.mmdb private/Maxmind/Country.mmdb
+          cp .private-source/Maxmind/GeoLite2-Country-CSV.zip private/Maxmind/GeoLite2-Country-CSV.zip
+          cp .private-source/Maxmind/ASN.mmdb private/Maxmind/ASN.mmdb
+          test -s private/Maxmind/Country.mmdb
+          test -s private/Maxmind/GeoLite2-Country-CSV.zip
+          test -s private/Maxmind/ASN.mmdb
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -30,3 +55,8 @@ jobs:
 
       - name: Run static analysis
         run: go vet ./...
+
+      - name: Build and validate databases without publishing
+        env:
+          GITHUB_ACTIONS: "false"
+        run: go run .
