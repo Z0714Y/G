@@ -7,6 +7,8 @@ import (
   "testing"
   "time"
 
+  "github.com/maxmind/mmdbwriter"
+  "github.com/maxmind/mmdbwriter/mmdbtype"
   "go4.org/netipx"
 )
 
@@ -483,5 +485,54 @@ func TestSHA256Consistency(t *testing.T) {
   }
   if got != want {
     t.Fatalf("sha256File() = %s, want %s", got, want)
+  }
+}
+
+
+func TestBuildCNDatabaseUsesFallbackEpochWithoutChinaTemplateRecord(t *testing.T) {
+  template := t.TempDir() + "/template.mmdb"
+  writer, err := mmdbwriter.New(mmdbwriter.Options{
+    DatabaseType: "GeoLite2-Country",
+    Languages: []string{"en"},
+    BuildEpoch: 1700000000,
+    RecordSize: 24,
+    IncludeReservedNetworks: true,
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  record := mmdbtype.Map{
+    "country": mmdbtype.Map{"iso_code": mmdbtype.String("US")},
+  }
+  if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/24")), record); err != nil {
+    t.Fatal(err)
+  }
+  file, err := os.Create(template)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if _, err := writer.WriteTo(file); err != nil {
+    file.Close()
+    t.Fatal(err)
+  }
+  if err := file.Close(); err != nil {
+    t.Fatal(err)
+  }
+
+  builder := new(netipx.IPSetBuilder)
+  builder.AddPrefix(netip.MustParsePrefix("2.0.0.0/24"))
+  builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+  output := t.TempDir() + "/cn.mmdb"
+  if err := buildCNDatabase(template, output, builder, false); err != nil {
+    t.Fatal(err)
+  }
+
+  reader, err := openValidatedMMDB(output, "GeoLite2-Country")
+  if err != nil {
+    t.Fatal(err)
+  }
+  defer reader.Close()
+  if reader.Metadata.BuildEpoch != 1577836800 {
+    t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
   }
 }
