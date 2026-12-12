@@ -890,12 +890,11 @@ func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
 		if registeredCountry.ISOCode == "" {
 			registeredCountry = country
 		}
-		fallback := fallbackChinaRecord()
 		result := mmdbtype.Map{
 			"country":            countryRecord(country),
 			"registered_country": countryRecord(registeredCountry),
 		}
-		continent := fallback["continent"].(mmdbtype.Map)
+		continent := mmdbtype.Map{}
 		if record.Continent.Code != "" {
 			continent["code"] = mmdbtype.String(record.Continent.Code)
 		}
@@ -904,6 +903,9 @@ func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
 		}
 		if record.Continent.GeoNameID > 0 {
 			continent["geoname_id"] = mmdbtype.Uint32(uint32(record.Continent.GeoNameID))
+		}
+		if len(continent) == 0 {
+			continent = fallbackChinaRecord()[mmdbtype.String("continent")].(mmdbtype.Map)
 		}
 		result["continent"] = continent
 		return result, nil
