@@ -1,538 +1,534 @@
 package main
 
 import (
-  "math/big"
-  "net/netip"
-  "os"
-  "testing"
-  "time"
+	"math/big"
+	"net/netip"
+	"os"
+	"testing"
+	"time"
 
-  "github.com/maxmind/mmdbwriter"
-  "github.com/maxmind/mmdbwriter/mmdbtype"
-  "go4.org/netipx"
+	"github.com/maxmind/mmdbwriter"
+	"github.com/maxmind/mmdbwriter/mmdbtype"
+	"go4.org/netipx"
 )
 
 func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
-  config := map[string]any{
-    "output": []any{
-      map[string]any{
-        "database": "cn",
-        "type": "maxmindMMDB",
-        "action": "output",
-        "args": map[string]any{"outputDir": "./output", "outputName": "cn.mmdb"},
-      },
-      map[string]any{
-        "database": "asn",
-        "type": "invalid",
-        "action": "output",
-        "args": map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
-      },
-    },
-  }
+	config := map[string]any{
+		"output": []any{
+			map[string]any{
+				"database": "cn",
+				"type":     "maxmindMMDB",
+				"action":   "output",
+				"args":     map[string]any{"outputDir": "./output", "outputName": "cn.mmdb"},
+			},
+			map[string]any{
+				"database": "asn",
+				"type":     "invalid",
+				"action":   "output",
+				"args":     map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
+			},
+		},
+	}
 
-  if _, err := validateOutputConfig(config, "cn"); err != nil {
-    t.Fatalf("valid CN output was blocked by invalid ASN output: %v", err)
-  }
-  if _, err := validateOutputConfig(config, "asn"); err == nil {
-    t.Fatal("invalid ASN output unexpectedly passed validation")
-  }
+	if _, err := validateOutputConfig(config, "cn"); err != nil {
+		t.Fatalf("valid CN output was blocked by invalid ASN output: %v", err)
+	}
+	if _, err := validateOutputConfig(config, "asn"); err == nil {
+		t.Fatal("invalid ASN output unexpectedly passed validation")
+	}
 
-  config["output"] = []any{
-    map[string]any{
-      "database": "cn",
-      "type": "invalid",
-      "action": "output",
-      "args": map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
-    },
-    map[string]any{
-      "database": "asn",
-      "type": "maxmindMMDB",
-      "action": "output",
-      "args": map[string]any{"outputDir": "./output", "outputName": "asn.mmdb"},
-    },
-  }
+	config["output"] = []any{
+		map[string]any{
+			"database": "cn",
+			"type":     "invalid",
+			"action":   "output",
+			"args":     map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
+		},
+		map[string]any{
+			"database": "asn",
+			"type":     "maxmindMMDB",
+			"action":   "output",
+			"args":     map[string]any{"outputDir": "./output", "outputName": "asn.mmdb"},
+		},
+	}
 
-  if _, err := validateOutputConfig(config, "asn"); err != nil {
-    t.Fatalf("valid ASN output was blocked by invalid CN output: %v", err)
-  }
-  if _, err := validateOutputConfig(config, "cn"); err == nil {
-    t.Fatal("invalid CN output unexpectedly passed validation")
-  }
+	if _, err := validateOutputConfig(config, "asn"); err != nil {
+		t.Fatalf("valid ASN output was blocked by invalid CN output: %v", err)
+	}
+	if _, err := validateOutputConfig(config, "cn"); err == nil {
+		t.Fatal("invalid CN output unexpectedly passed validation")
+	}
 }
 
 func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
-  builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
-  builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+	builder := new(netipx.IPSetBuilder)
+	builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
+	builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
 
-  output := t.TempDir() + "/cn.mmdb"
-  if err := buildCNDatabase("", output, builder, false); err != nil {
-    t.Fatalf("buildCNDatabase without Country.mmdb: %v", err)
-  }
-  if err := validateCNDatabase(output, false); err != nil {
-    t.Fatalf("validateCNDatabase without Country.mmdb: %v", err)
-  }
+	output := t.TempDir() + "/cn.mmdb"
+	if err := buildCNDatabase("", output, builder, false); err != nil {
+		t.Fatalf("buildCNDatabase without Country.mmdb: %v", err)
+	}
+	if err := validateCNDatabase(output, false); err != nil {
+		t.Fatalf("validateCNDatabase without Country.mmdb: %v", err)
+	}
 }
 
 func TestValidateCNDatabaseModeAcceptsHistoricalPrivateVariants(t *testing.T) {
-  for _, includePrivate := range []bool{false, true} {
-    t.Run(map[bool]string{false: "without-private", true: "with-private"}[includePrivate], func(t *testing.T) {
-      builder := new(netipx.IPSetBuilder)
-      builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
-      builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
-      path := t.TempDir() + "/cn.mmdb"
-      if err := buildCNDatabase("", path, builder, includePrivate); err != nil {
-        t.Fatal(err)
-      }
-      if err := validateCNDatabaseMode(path, nil); err != nil {
-        t.Fatalf("historical database validation failed: %v", err)
-      }
-      if err := validateCNDatabase(path, !includePrivate); err == nil {
-        t.Fatal("strict validation accepted the wrong PRIVATE state")
-      }
-    })
-  }
+	for _, includePrivate := range []bool{false, true} {
+		t.Run(map[bool]string{false: "without-private", true: "with-private"}[includePrivate], func(t *testing.T) {
+			builder := new(netipx.IPSetBuilder)
+			builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
+			builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+			path := t.TempDir() + "/cn.mmdb"
+			if err := buildCNDatabase("", path, builder, includePrivate); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateCNDatabaseMode(path, nil); err != nil {
+				t.Fatalf("historical database validation failed: %v", err)
+			}
+			if err := validateCNDatabase(path, !includePrivate); err == nil {
+				t.Fatal("strict validation accepted the wrong PRIVATE state")
+			}
+		})
+	}
 }
 
 func TestParsePrefix(t *testing.T) {
-  tests := []struct {
-    input string
-    want  string
-    valid bool
-  }{
-    {"192.0.2.1", "192.0.2.1/32", true},
-    {"192.0.2.129/24", "192.0.2.0/24", true},
-    {"::ffff:192.0.2.1", "192.0.2.1/32", true},
-    {"::ffff:192.0.2.0/120", "192.0.2.0/24", true},
-    {"1.0.0.0/8", "1.0.0.0/8", true},
-    {"2400::/16", "2400::/16", true},
-    {"0.0.0.0/0", "", false},
-    {"::/0", "", false},
-    {"::ffff:0:0/96", "", false},
-    {"::ffff:192.0.2.0/95", "", false},
-    {"not-an-ip", "", false},
-  }
+	tests := []struct {
+		input string
+		want  string
+		valid bool
+	}{
+		{"192.0.2.1", "192.0.2.1/32", true},
+		{"192.0.2.129/24", "192.0.2.0/24", true},
+		{"::ffff:192.0.2.1", "192.0.2.1/32", true},
+		{"::ffff:192.0.2.0/120", "192.0.2.0/24", true},
+		{"1.0.0.0/8", "1.0.0.0/8", true},
+		{"2400::/16", "2400::/16", true},
+		{"0.0.0.0/0", "", false},
+		{"::/0", "", false},
+		{"::ffff:0:0/96", "", false},
+		{"::ffff:192.0.2.0/95", "", false},
+		{"not-an-ip", "", false},
+	}
 
-  for _, test := range tests {
-    got, err := parsePrefix(test.input)
-    if test.valid {
-      if err != nil {
-        t.Errorf("parsePrefix(%q): %v", test.input, err)
-        continue
-      }
-      if got.String() != test.want {
-        t.Errorf("parsePrefix(%q) = %s, want %s", test.input, got, test.want)
-      }
-    } else if err == nil {
-      t.Errorf("parsePrefix(%q) unexpectedly succeeded: %s", test.input, got)
-    }
-  }
+	for _, test := range tests {
+		got, err := parsePrefix(test.input)
+		if test.valid {
+			if err != nil {
+				t.Errorf("parsePrefix(%q): %v", test.input, err)
+				continue
+			}
+			if got.String() != test.want {
+				t.Errorf("parsePrefix(%q) = %s, want %s", test.input, got, test.want)
+			}
+		} else if err == nil {
+			t.Errorf("parsePrefix(%q) unexpectedly succeeded: %s", test.input, got)
+		}
+	}
 }
 
 func TestParseTextIPRanges(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
-  data := []byte("\ufeff192.0.2.0/24\n# comment\n198.51.100.1\ninvalid\n")
+	builder := new(netipx.IPSetBuilder)
+	data := []byte("\ufeff192.0.2.0/24\n# comment\n198.51.100.1\ninvalid\n")
 
-  count, err := parseTextIPRanges(builder, data, "ipv4")
-  if err != nil {
-    t.Fatal(err)
-  }
-  if count != 2 {
-    t.Fatalf("valid count = %d, want 2", count)
-  }
+	count, err := parseTextIPRanges(builder, data, "ipv4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("valid count = %d, want 2", count)
+	}
 
-  set, err := builder.IPSet()
-  if err != nil {
-    t.Fatal(err)
-  }
-  for _, address := range []string{"192.0.2.1", "198.51.100.1"} {
-    if !set.Contains(netip.MustParseAddr(address)) {
-      t.Errorf("result does not contain %s", address)
-    }
-  }
+	set, err := builder.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{"192.0.2.1", "198.51.100.1"} {
+		if !set.Contains(netip.MustParseAddr(address)) {
+			t.Errorf("result does not contain %s", address)
+		}
+	}
 
-  empty := new(netipx.IPSetBuilder)
-  if _, err := parseTextIPRanges(empty, []byte("2001:db8::/32\n"), "ipv4"); err == nil {
-    t.Fatal("expected address-family mismatch to fail")
-  }
-  if _, err := parseTextIPRanges(empty, []byte("::/0\n"), "ipv6"); err == nil {
-    t.Fatal("expected overly broad IPv6 prefix to fail")
-  }
-  emptySet, err := empty.IPSet()
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(emptySet.Prefixes()) != 0 {
-    t.Fatal("failed source modified the destination set")
-  }
+	empty := new(netipx.IPSetBuilder)
+	if _, err := parseTextIPRanges(empty, []byte("2001:db8::/32\n"), "ipv4"); err == nil {
+		t.Fatal("expected address-family mismatch to fail")
+	}
+	if _, err := parseTextIPRanges(empty, []byte("::/0\n"), "ipv6"); err == nil {
+		t.Fatal("expected overly broad IPv6 prefix to fail")
+	}
+	emptySet, err := empty.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(emptySet.Prefixes()) != 0 {
+		t.Fatal("failed source modified the destination set")
+	}
 }
 
 func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
-  builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
-  builder.AddPrefix(netip.MustParsePrefix("2001::/32"))
-  builder.AddPrefix(netip.MustParsePrefix("2002::/16"))
-  builder.AddPrefix(netip.MustParsePrefix("1.1.1.0/24"))
+	builder := new(netipx.IPSetBuilder)
+	builder.AddPrefix(netip.MustParsePrefix("10.0.0.0/8"))
+	builder.AddPrefix(netip.MustParsePrefix("2001::/32"))
+	builder.AddPrefix(netip.MustParsePrefix("2002::/16"))
+	builder.AddPrefix(netip.MustParsePrefix("1.1.1.0/24"))
 
-  if err := processCNPrefixes(builder); err != nil {
-    t.Fatal(err)
-  }
-  set, err := builder.IPSet()
-  if err != nil {
-    t.Fatal(err)
-  }
-  if set.Contains(netip.MustParseAddr("10.1.2.3")) {
-    t.Error("reserved address remained in CN set")
-  }
-  if set.Contains(netip.MustParseAddr("2001::1")) {
-    t.Error("Teredo alias range remained in CN set")
-  }
-  if set.Contains(netip.MustParseAddr("2002::1")) {
-    t.Error("6to4 alias range remained in CN set")
-  }
-  if !set.Contains(netip.MustParseAddr("1.1.1.1")) {
-    t.Error("public address was removed")
-  }
+	if err := processCNPrefixes(builder); err != nil {
+		t.Fatal(err)
+	}
+	set, err := builder.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.Contains(netip.MustParseAddr("10.1.2.3")) {
+		t.Error("reserved address remained in CN set")
+	}
+	if set.Contains(netip.MustParseAddr("2001::1")) {
+		t.Error("Teredo alias range remained in CN set")
+	}
+	if set.Contains(netip.MustParseAddr("2002::1")) {
+		t.Error("6to4 alias range remained in CN set")
+	}
+	if !set.Contains(netip.MustParseAddr("1.1.1.1")) {
+		t.Error("public address was removed")
+	}
 }
 
 func TestArchiveEntrySizeAllowed(t *testing.T) {
-  tests := []struct {
-    total uint64
-    size  uint64
-    want  bool
-  }{
-    {0, 0, true},
-    {0, uint64(maxArchiveEntryBytes), true},
-    {0, uint64(maxArchiveEntryBytes) + 1, false},
-    {uint64(maxArchiveBytes), 0, true},
-    {uint64(maxArchiveBytes), 1, false},
-    {uint64(maxArchiveBytes) + 1, 0, false},
-  }
+	tests := []struct {
+		total uint64
+		size  uint64
+		want  bool
+	}{
+		{0, 0, true},
+		{0, uint64(maxArchiveEntryBytes), true},
+		{0, uint64(maxArchiveEntryBytes) + 1, false},
+		{uint64(maxArchiveBytes), 0, true},
+		{uint64(maxArchiveBytes), 1, false},
+		{uint64(maxArchiveBytes) + 1, 0, false},
+	}
 
-  for _, test := range tests {
-    if got := archiveEntrySizeAllowed(test.total, test.size); got != test.want {
-      t.Errorf("archiveEntrySizeAllowed(%d, %d) = %t, want %t", test.total, test.size, got, test.want)
-    }
-  }
+	for _, test := range tests {
+		if got := archiveEntrySizeAllowed(test.total, test.size); got != test.want {
+			t.Errorf("archiveEntrySizeAllowed(%d, %d) = %t, want %t", test.total, test.size, got, test.want)
+		}
+	}
 }
 
 func TestValidateDatabaseFileRejectsCorruptHistory(t *testing.T) {
-  path := t.TempDir() + "/corrupt.mmdb"
-  if err := os.WriteFile(path, []byte("not an MMDB database"), 0600); err != nil {
-    t.Fatal(err)
-  }
-  for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-    if err := validateDatabaseFile(name, path); err == nil {
-      t.Errorf("validateDatabaseFile(%q) accepted corrupt data", name)
-    }
-  }
+	path := t.TempDir() + "/corrupt.mmdb"
+	if err := os.WriteFile(path, []byte("not an MMDB database"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+		if err := validateDatabaseFile(name, path); err == nil {
+			t.Errorf("validateDatabaseFile(%q) accepted corrupt data", name)
+		}
+	}
 }
 
 func TestOpenValidatedMMDBRejectsOversizedFile(t *testing.T) {
-  file, err := os.CreateTemp(t.TempDir(), "oversized-*.mmdb")
-  if err != nil {
-    t.Fatal(err)
-  }
-  if err := file.Truncate(maxDatabaseBytes + 1); err != nil {
-    file.Close()
-    t.Fatal(err)
-  }
-  path := file.Name()
-  if err := file.Close(); err != nil {
-    t.Fatal(err)
-  }
-  if _, err := openValidatedMMDB(path, "GeoLite2-Country"); err == nil {
-    t.Fatal("expected oversized MMDB file to be rejected")
-  }
+	file, err := os.CreateTemp(t.TempDir(), "oversized-*.mmdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(maxDatabaseBytes + 1); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	path := file.Name()
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openValidatedMMDB(path, "GeoLite2-Country"); err == nil {
+		t.Fatal("expected oversized MMDB file to be rejected")
+	}
 }
 
 func TestValidatePrivateSourceURL(t *testing.T) {
-  tests := []struct {
-    url   string
-    valid bool
-  }{
-    {"https://raw.githubusercontent.com/user/repo/main/file", true},
-    {"http://raw.githubusercontent.com/user/repo/main/file", false},
-    {"https://example.com/file", false},
-    {"https://user:pass@raw.githubusercontent.com/user/repo/main/file", false},
-    {"https://raw.githubusercontent.com.evil.example/file", false},
-  }
+	tests := []struct {
+		url   string
+		valid bool
+	}{
+		{"https://raw.githubusercontent.com/user/repo/main/file", true},
+		{"http://raw.githubusercontent.com/user/repo/main/file", false},
+		{"https://example.com/file", false},
+		{"https://user:pass@raw.githubusercontent.com/user/repo/main/file", false},
+		{"https://raw.githubusercontent.com.evil.example/file", false},
+	}
 
-  for _, test := range tests {
-    err := validatePrivateSourceURL(test.url)
-    if test.valid && err != nil {
-      t.Errorf("validatePrivateSourceURL(%q): %v", test.url, err)
-    } else if !test.valid && err == nil {
-      t.Errorf("validatePrivateSourceURL(%q) unexpectedly succeeded", test.url)
-    }
-  }
+	for _, test := range tests {
+		err := validatePrivateSourceURL(test.url)
+		if test.valid && err != nil {
+			t.Errorf("validatePrivateSourceURL(%q): %v", test.url, err)
+		} else if !test.valid && err == nil {
+			t.Errorf("validatePrivateSourceURL(%q) unexpectedly succeeded", test.url)
+		}
+	}
 }
 
 func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
-  set, err := reservedIPSet()
-  if err != nil {
-    t.Fatal(err)
-  }
-  for _, address := range []string{
-    "192.0.0.9",
-    "192.0.0.10",
-    "192.31.196.1",
-    "192.52.193.1",
-    "64:ff9b::1",
-    "2001:1::1",
-    "2001:3::1",
-    "2001:4:112::1",
-    "2001:20::1",
-    "2001:30::1",
-    "2620:4f:8000::1",
-  } {
-    if set.Contains(netip.MustParseAddr(address)) {
-      t.Errorf("globally reachable exception %s was classified as PRIVATE", address)
-    }
-  }
-  for _, address := range []string{
-    "10.0.0.1",
-    "192.0.0.8",
-    "2001::1",
-    "2002::1",
-    "2001:2::1",
-    "2001:db8::1",
-    "64:ff9b:1::1",
-    "100:0:0:1::1",
-    "3fff::1",
-  } {
-    if !set.Contains(netip.MustParseAddr(address)) {
-      t.Errorf("special-purpose address %s was not classified as PRIVATE", address)
-    }
-  }
+	set, err := reservedIPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{
+		"192.0.0.9",
+		"192.0.0.10",
+		"192.31.196.1",
+		"192.52.193.1",
+		"64:ff9b::1",
+		"2001:1::1",
+		"2001:3::1",
+		"2001:4:112::1",
+		"2001:20::1",
+		"2001:30::1",
+		"2620:4f:8000::1",
+	} {
+		if set.Contains(netip.MustParseAddr(address)) {
+			t.Errorf("globally reachable exception %s was classified as PRIVATE", address)
+		}
+	}
+	for _, address := range []string{
+		"10.0.0.1",
+		"192.0.0.8",
+		"2001::1",
+		"2002::1",
+		"2001:2::1",
+		"2001:db8::1",
+		"64:ff9b:1::1",
+		"100:0:0:1::1",
+		"3fff::1",
+	} {
+		if !set.Contains(netip.MustParseAddr(address)) {
+			t.Errorf("special-purpose address %s was not classified as PRIVATE", address)
+		}
+	}
 }
 
 func TestWriterPrivateIPSetExcludesAliasedNetworks(t *testing.T) {
-  set, err := writerPrivateIPSet()
-  if err != nil {
-    t.Fatal(err)
-  }
-  for _, address := range []string{"2001::1", "2002::1"} {
-    if set.Contains(netip.MustParseAddr(address)) {
-      t.Errorf("IPv4 alias range %s must not be inserted as PRIVATE", address)
-    }
-  }
-  if !set.Contains(netip.MustParseAddr("2001:2::1")) {
-    t.Fatal("non-aliased special-purpose range was unexpectedly removed")
-  }
+	set, err := writerPrivateIPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{"2001::1", "2002::1"} {
+		if set.Contains(netip.MustParseAddr(address)) {
+			t.Errorf("IPv4 alias range %s must not be inserted as PRIVATE", address)
+		}
+	}
+	if !set.Contains(netip.MustParseAddr("2001:2::1")) {
+		t.Fatal("non-aliased special-purpose range was unexpectedly removed")
+	}
 }
 
-
 func TestNextReleaseTagUsesDateTimeAndTotal(t *testing.T) {
-  releases := []githubRelease{
-    {TagName: "2026.12.08.58.1"},
-    {TagName: "2026.12.09.59.1"},
-    {TagName: "2026.12.10-09.08.07-60"},
-    {TagName: "2026.12.11-09.08.07-99", Draft: true},
-    {TagName: "2026.12.12-09.08.07-100", Prerelease: true},
-  }
-  now := time.Date(2026, 12, 9, 13, 25, 30, 0, time.FixedZone("CST", 8*60*60))
-  if got, want := nextReleaseTag(releases, now), "2026.12.09-13.25.30-61"; got != want {
-    t.Fatalf("nextReleaseTag() = %q, want %q", got, want)
-  }
+	releases := []githubRelease{
+		{TagName: "2026.12.08.58.1"},
+		{TagName: "2026.12.09.59.1"},
+		{TagName: "2026.12.10-09.08.07-60"},
+		{TagName: "2026.12.11-09.08.07-99", Draft: true},
+		{TagName: "2026.12.12-09.08.07-100", Prerelease: true},
+	}
+	now := time.Date(2026, 12, 9, 13, 25, 30, 0, time.FixedZone("CST", 8*60*60))
+	if got, want := nextReleaseTag(releases, now), "2026.12.09-13.25.30-61"; got != want {
+		t.Fatalf("nextReleaseTag() = %q, want %q", got, want)
+	}
 }
 
 func TestReleaseTagNumbersSupportsOldAndNewFormats(t *testing.T) {
-  tests := []struct {
-    tag   string
-    date  string
-    total int
-    valid bool
-  }{
-    {"2026.12.09-13.25.30-60", "2026.12.09", 60, true},
-    {"2026.12.09.59.1", "2026.12.09", 59, true},
-    {"2026.12.08.58", "2026.12.08", 58, true},
-    {"invalid-tag", "", 0, false},
-  }
-  for _, test := range tests {
-    date, total, _, valid := releaseTagNumbers(test.tag)
-    if date != test.date || total != test.total || valid != test.valid {
-      t.Errorf("releaseTagNumbers(%q) = (%q, %d, %t), want (%q, %d, %t)",
-        test.tag, date, total, valid, test.date, test.total, test.valid)
-    }
-  }
+	tests := []struct {
+		tag   string
+		date  string
+		total int
+		valid bool
+	}{
+		{"2026.12.09-13.25.30-60", "2026.12.09", 60, true},
+		{"2026.12.09.59.1", "2026.12.09", 59, true},
+		{"2026.12.08.58", "2026.12.08", 58, true},
+		{"invalid-tag", "", 0, false},
+	}
+	for _, test := range tests {
+		date, total, _, valid := releaseTagNumbers(test.tag)
+		if date != test.date || total != test.total || valid != test.valid {
+			t.Errorf("releaseTagNumbers(%q) = (%q, %d, %t), want (%q, %d, %t)",
+				test.tag, date, total, valid, test.date, test.total, test.valid)
+		}
+	}
 }
 
 func TestHasCompleteSnapshot(t *testing.T) {
-  tests := []struct {
-    name     string
-    snapshot map[string][]byte
-    want     bool
-  }{
-    {"both databases", map[string][]byte{"cn.mmdb": {1}, "asn.mmdb": {1}}, true},
-    {"missing CN", map[string][]byte{"asn.mmdb": {1}}, false},
-    {"missing ASN", map[string][]byte{"cn.mmdb": {1}}, false},
-    {"empty CN", map[string][]byte{"cn.mmdb": {}, "asn.mmdb": {1}}, false},
-    {"empty ASN", map[string][]byte{"cn.mmdb": {1}, "asn.mmdb": {}}, false},
-  }
+	tests := []struct {
+		name     string
+		snapshot map[string][]byte
+		want     bool
+	}{
+		{"both databases", map[string][]byte{"cn.mmdb": {1}, "asn.mmdb": {1}}, true},
+		{"missing CN", map[string][]byte{"asn.mmdb": {1}}, false},
+		{"missing ASN", map[string][]byte{"cn.mmdb": {1}}, false},
+		{"empty CN", map[string][]byte{"cn.mmdb": {}, "asn.mmdb": {1}}, false},
+		{"empty ASN", map[string][]byte{"cn.mmdb": {1}, "asn.mmdb": {}}, false},
+	}
 
-  for _, test := range tests {
-    t.Run(test.name, func(t *testing.T) {
-      if got := hasCompleteSnapshot(test.snapshot); got != test.want {
-        t.Fatalf("hasCompleteSnapshot() = %t, want %t", got, test.want)
-      }
-    })
-  }
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := hasCompleteSnapshot(test.snapshot); got != test.want {
+				t.Fatalf("hasCompleteSnapshot() = %t, want %t", got, test.want)
+			}
+		})
+	}
 }
 
-
 func TestCoverageDropped(t *testing.T) {
-  tests := []struct {
-    current  int64
-    previous int64
-    want     bool
-  }{
-    {100, 100, false},
-    {80, 100, false},
-    {79, 100, true},
-    {0, 100, true},
-    {0, 0, false},
-  }
-  for _, test := range tests {
-    if got := coverageDropped(big.NewInt(test.current), big.NewInt(test.previous)); got != test.want {
-      t.Errorf("coverageDropped(%d, %d) = %t, want %t", test.current, test.previous, got, test.want)
-    }
-  }
+	tests := []struct {
+		current  int64
+		previous int64
+		want     bool
+	}{
+		{100, 100, false},
+		{80, 100, false},
+		{79, 100, true},
+		{0, 100, true},
+		{0, 0, false},
+	}
+	for _, test := range tests {
+		if got := coverageDropped(big.NewInt(test.current), big.NewInt(test.previous)); got != test.want {
+			t.Errorf("coverageDropped(%d, %d) = %t, want %t", test.current, test.previous, got, test.want)
+		}
+	}
 }
 
 func TestBuildCNDatabaseUsesStableFallbackEpoch(t *testing.T) {
-  builder := new(netipx.IPSetBuilder)
-  builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
-  builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
-  path := t.TempDir() + "/cn.mmdb"
-  if err := buildCNDatabase("", path, builder, false); err != nil {
-    t.Fatal(err)
-  }
-  reader, err := openValidatedMMDB(path, "GeoLite2-Country")
-  if err != nil {
-    t.Fatal(err)
-  }
-  defer reader.Close()
-  if reader.Metadata.BuildEpoch != 1577836800 {
-    t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
-  }
-  ipv4, ipv6, err := cnAddressCounts(path)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if ipv4.Cmp(big.NewInt(256)) != 0 {
-    t.Fatalf("IPv4 coverage = %s, want 256", ipv4)
-  }
-  expectedIPv6 := new(big.Int).Lsh(big.NewInt(1), 96)
-  if ipv6.Cmp(expectedIPv6) != 0 {
-    t.Fatalf("IPv6 coverage = %s, want %s", ipv6, expectedIPv6)
-  }
+	builder := new(netipx.IPSetBuilder)
+	builder.AddPrefix(netip.MustParsePrefix("1.0.0.0/24"))
+	builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+	path := t.TempDir() + "/cn.mmdb"
+	if err := buildCNDatabase("", path, builder, false); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := openValidatedMMDB(path, "GeoLite2-Country")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if reader.Metadata.BuildEpoch != 1577836800 {
+		t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
+	}
+	ipv4, ipv6, err := cnAddressCounts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ipv4.Cmp(big.NewInt(256)) != 0 {
+		t.Fatalf("IPv4 coverage = %s, want 256", ipv4)
+	}
+	expectedIPv6 := new(big.Int).Lsh(big.NewInt(1), 96)
+	if ipv6.Cmp(expectedIPv6) != 0 {
+		t.Fatalf("IPv6 coverage = %s, want %s", ipv6, expectedIPv6)
+	}
 }
 
 func TestValidateStagedPrivateFile(t *testing.T) {
-  path := t.TempDir() + "/source.bin"
-  if err := os.WriteFile(path, []byte("private source"), 0600); err != nil {
-    t.Fatal(err)
-  }
-  called := false
-  err := validateStagedPrivateFile("https://raw.githubusercontent.com/user/repo/main/file", path, func(got string) error {
-    called = got == path
-    return nil
-  })
-  if err != nil {
-    t.Fatal(err)
-  }
-  if !called {
-    t.Fatal("preloaded file was not passed to validator")
-  }
+	path := t.TempDir() + "/source.bin"
+	if err := os.WriteFile(path, []byte("private source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	err := validateStagedPrivateFile("https://raw.githubusercontent.com/user/repo/main/file", path, func(got string) error {
+		called = got == path
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("preloaded file was not passed to validator")
+	}
 }
 
 func TestBuildStatus(t *testing.T) {
-  tests := []struct {
-    name   string
-    result buildResult
-    want   string
-  }{
-    {"both success", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Success: true}}, "success"},
-    {"partial", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Error: "failed"}}, "partial"},
-    {"both failed", buildResult{CN: databaseResult{Error: "failed"}, ASN: databaseResult{Error: "failed"}}, "failed"},
-    {"both disabled", buildResult{CN: databaseResult{Disabled: true}, ASN: databaseResult{Disabled: true}}, "disabled"},
-  }
+	tests := []struct {
+		name   string
+		result buildResult
+		want   string
+	}{
+		{"both success", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Success: true}}, "success"},
+		{"partial", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Error: "failed"}}, "partial"},
+		{"both failed", buildResult{CN: databaseResult{Error: "failed"}, ASN: databaseResult{Error: "failed"}}, "failed"},
+		{"both disabled", buildResult{CN: databaseResult{Disabled: true}, ASN: databaseResult{Disabled: true}}, "disabled"},
+	}
 
-  for _, test := range tests {
-    t.Run(test.name, func(t *testing.T) {
-      if got := buildStatus(test.result); got != test.want {
-        t.Fatalf("buildStatus() = %q, want %q", got, test.want)
-      }
-    })
-  }
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := buildStatus(test.result); got != test.want {
+				t.Fatalf("buildStatus() = %q, want %q", got, test.want)
+			}
+		})
+	}
 }
-
 
 func TestSHA256Consistency(t *testing.T) {
-  const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-  if got := sha256Bytes([]byte("abc")); got != want {
-    t.Fatalf("sha256Bytes() = %s, want %s", got, want)
-  }
+	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	if got := sha256Bytes([]byte("abc")); got != want {
+		t.Fatalf("sha256Bytes() = %s, want %s", got, want)
+	}
 
-  path := t.TempDir() + "/data"
-  if err := os.WriteFile(path, []byte("abc"), 0600); err != nil {
-    t.Fatal(err)
-  }
-  got, err := sha256File(path)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if got != want {
-    t.Fatalf("sha256File() = %s, want %s", got, want)
-  }
+	path := t.TempDir() + "/data"
+	if err := os.WriteFile(path, []byte("abc"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := sha256File(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("sha256File() = %s, want %s", got, want)
+	}
 }
 
-
 func TestBuildCNDatabaseUsesFallbackEpochWithoutChinaTemplateRecord(t *testing.T) {
-  template := t.TempDir() + "/template.mmdb"
-  writer, err := mmdbwriter.New(mmdbwriter.Options{
-    DatabaseType: "GeoLite2-Country",
-    Languages: []string{"en"},
-    BuildEpoch: 1700000000,
-    RecordSize: 24,
-    IncludeReservedNetworks: true,
-  })
-  if err != nil {
-    t.Fatal(err)
-  }
-  record := mmdbtype.Map{
-    "country": mmdbtype.Map{"iso_code": mmdbtype.String("US")},
-  }
-  if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/24")), record); err != nil {
-    t.Fatal(err)
-  }
-  file, err := os.Create(template)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if _, err := writer.WriteTo(file); err != nil {
-    file.Close()
-    t.Fatal(err)
-  }
-  if err := file.Close(); err != nil {
-    t.Fatal(err)
-  }
+	template := t.TempDir() + "/template.mmdb"
+	writer, err := mmdbwriter.New(mmdbwriter.Options{
+		DatabaseType:            "GeoLite2-Country",
+		Languages:               []string{"en"},
+		BuildEpoch:              1700000000,
+		RecordSize:              24,
+		IncludeReservedNetworks: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := mmdbtype.Map{
+		"country": mmdbtype.Map{"iso_code": mmdbtype.String("US")},
+	}
+	if err := writer.Insert(netipx.PrefixIPNet(netip.MustParsePrefix("1.0.0.0/24")), record); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.WriteTo(file); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-  builder := new(netipx.IPSetBuilder)
-  builder.AddPrefix(netip.MustParsePrefix("2.0.0.0/24"))
-  builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
-  output := t.TempDir() + "/cn.mmdb"
-  if err := buildCNDatabase(template, output, builder, false); err != nil {
-    t.Fatal(err)
-  }
+	builder := new(netipx.IPSetBuilder)
+	builder.AddPrefix(netip.MustParsePrefix("2.0.0.0/24"))
+	builder.AddPrefix(netip.MustParsePrefix("2400:1000::/32"))
+	output := t.TempDir() + "/cn.mmdb"
+	if err := buildCNDatabase(template, output, builder, false); err != nil {
+		t.Fatal(err)
+	}
 
-  reader, err := openValidatedMMDB(output, "GeoLite2-Country")
-  if err != nil {
-    t.Fatal(err)
-  }
-  defer reader.Close()
-  if reader.Metadata.BuildEpoch != 1577836800 {
-    t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
-  }
+	reader, err := openValidatedMMDB(output, "GeoLite2-Country")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if reader.Metadata.BuildEpoch != 1577836800 {
+		t.Fatalf("fallback BuildEpoch = %d, want 1577836800", reader.Metadata.BuildEpoch)
+	}
 }
