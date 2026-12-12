@@ -1314,65 +1314,56 @@ func hasCompleteSnapshot(snapshot map[string][]byte) bool {
 }
 
 // publish 根据触发方式发布数据库，并更新 mmdb 分支。
-func publish(result buildResult, forceUpdate bool) error {
-	repo := os.Getenv("GITHUB_REPOSITORY")
-	if repo == "" || os.Getenv("GH_TOKEN") == "" {
-		return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
+func readPreviousSnapshot(repo, branchSHA string, branchExists bool) (map[string]string, map[string][]byte) {
+	hashes := make(map[string]string, 2)
+	databases := make(map[string][]byte, 2)
+	if !branchExists {
+		return hashes, databases
 	}
-
-	branchSHA, branchExists, err := branchSHA(repo)
-	if err != nil {
-		return err
-	}
-
-	oldHashes := make(map[string]string, 2)
-	oldDatabases := make(map[string][]byte, 2)
-	if branchExists {
-		for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-			data, found, err := downloadDatabase(repo, branchSHA, name)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
-				continue
-			}
-			if found {
-				oldHashes[name] = sha256Bytes(data)
-				oldDatabases[name] = data
-			}
+	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+		data, found, err := downloadDatabase(repo, branchSHA, name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
+			continue
+		}
+		if found {
+			hashes[name] = sha256Bytes(data)
+			databases[name] = data
 		}
 	}
+	return hashes, databases
+}
 
-	built := map[string]databaseResult{
-		"cn.mmdb":  result.CN,
-		"asn.mmdb": result.ASN,
-	}
+func prepareDatabasePublication(result buildResult, oldHashes map[string]string, oldDatabases map[string][]byte) (map[string]bool, map[string][]byte, map[string]bool, map[string]string) {
+	built := map[string]databaseResult{"cn.mmdb": result.CN, "asn.mmdb": result.ASN}
 	changed := make(map[string]bool, 2)
 	successful := make(map[string][]byte, 2)
 	rebuilt := make(map[string]bool, 2)
-	publicationStatus := make(map[string]string, 2)
+	status := make(map[string]string, 2)
 	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
 		item := built[name]
 		if !item.Success {
-			publicationStatus[name] = "disabled"
+			status[name] = "disabled"
 			if !item.Disabled {
-				publicationStatus[name] = "build failed"
+				status[name] = "build failed"
 			}
 			continue
 		}
 		data, err := os.ReadFile(item.Path)
 		if err != nil {
-			publicationStatus[name] = "skipped: cannot read build output"
+			status[name] = "skipped: cannot read build output"
 			fmt.Fprintf(os.Stderr, "publication skipped for %s: cannot read build output: %v\n", name, err)
 			continue
 		}
 		if sha256Bytes(data) != item.SHA256 {
-			publicationStatus[name] = "rejected: SHA-256 mismatch"
+			status[name] = "rejected: SHA-256 mismatch"
 			fmt.Fprintf(os.Stderr, "publication skipped for %s: output hash changed after validation\n", name)
 			continue
 		}
 		if name == "cn.mmdb" && len(oldDatabases[name]) > 0 {
 			previous, err := os.CreateTemp("", "geoip-previous-cn-*.mmdb")
 			if err != nil {
-				publicationStatus[name] = "skipped: cannot create previous database snapshot"
+				status[name] = "skipped: cannot create previous database snapshot"
 				fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: %v\n", err)
 				continue
 			}
@@ -1381,7 +1372,7 @@ func publish(result buildResult, forceUpdate bool) error {
 			closeErr := previous.Close()
 			if writeErr != nil || closeErr != nil {
 				os.Remove(previousPath)
-				publicationStatus[name] = "skipped: cannot stage previous database"
+				status[name] = "skipped: cannot stage previous database"
 				fmt.Fprintln(os.Stderr, "CN coverage check skipped new database: cannot stage previous database")
 				continue
 			}
@@ -1389,12 +1380,12 @@ func publish(result buildResult, forceUpdate bool) error {
 			os.Remove(previousPath)
 			new4, new6, newErr := cnAddressCounts(item.Path)
 			if oldErr != nil || newErr != nil {
-				publicationStatus[name] = "skipped: CN coverage could not be verified"
+				status[name] = "skipped: CN coverage could not be verified"
 				fmt.Fprintf(os.Stderr, "CN coverage check skipped new database: previous=%v current=%v\n", oldErr, newErr)
 				continue
 			}
 			if coverageDropped(new4, old4) || coverageDropped(new6, old6) {
-				publicationStatus[name] = "rejected: CN address coverage dropped by more than 20%"
+				status[name] = "rejected: CN address coverage dropped by more than 20%"
 				fmt.Fprintf(os.Stderr, "CN build rejected: address coverage dropped by more than 20%% (IPv4 %s -> %s, IPv6 %s -> %s)\n", old4, new4, old6, new6)
 				continue
 			}
@@ -1402,12 +1393,55 @@ func publish(result buildResult, forceUpdate bool) error {
 		changed[name] = item.SHA256 != oldHashes[name]
 		successful[name] = data
 		rebuilt[name] = true
-		publicationStatus[name] = "validated; unchanged"
+		status[name] = "validated; unchanged"
 		if changed[name] {
-			publicationStatus[name] = "validated; changed"
+			status[name] = "validated; changed"
 		}
 	}
+	return changed, successful, rebuilt, status
+}
 
+func writePublicationSnapshot(snapshot map[string][]byte, rebuilt map[string]bool) error {
+	if err := os.MkdirAll("publish", 0755); err != nil {
+		return err
+	}
+	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
+		path := filepath.Join("publish", name)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.WriteFile(path, snapshot[name], 0644); err != nil {
+			return err
+		}
+	}
+	if path := os.Getenv("GITHUB_ENV"); path != "" {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			return err
+		}
+		_, writeErr := fmt.Fprintf(file, "MMDB_PUBLISH=true\nRELEASE_PUBLISH=true\nCN_REBUILT=%t\nASN_REBUILT=%t\n", rebuilt["cn.mmdb"], rebuilt["asn.mmdb"])
+		closeErr := file.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}
+
+func publish(result buildResult, forceUpdate bool) error {
+	repo := os.Getenv("GITHUB_REPOSITORY")
+	if repo == "" || os.Getenv("GH_TOKEN") == "" {
+		return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
+	}
+	branchSHA, branchExists, err := branchSHA(repo)
+	if err != nil {
+		return err
+	}
+	oldHashes, oldDatabases := readPreviousSnapshot(repo, branchSHA, branchExists)
+	changed, successful, rebuilt, status := prepareDatabasePublication(result, oldHashes, oldDatabases)
 	snapshot := make(map[string][]byte, 2)
 	for name, data := range oldDatabases {
 		snapshot[name] = data
@@ -1416,42 +1450,16 @@ func publish(result buildResult, forceUpdate bool) error {
 		snapshot[name] = data
 	}
 	snapshotComplete := hasCompleteSnapshot(snapshot)
-	changedAny := false
-	for _, value := range changed {
-		changedAny = changedAny || value
-	}
+	changedAny := changed["cn.mmdb"] || changed["asn.mmdb"]
 	shouldCommit := snapshotComplete && (forceUpdate || changedAny)
 	if !snapshotComplete {
 		fmt.Fprintln(os.Stderr, "mmdb branch update skipped: snapshot must contain both cn.mmdb and asn.mmdb")
 	}
 	if shouldCommit {
-		if err := os.MkdirAll("publish", 0755); err != nil {
+		if err := writePublicationSnapshot(snapshot, rebuilt); err != nil {
 			return err
 		}
-		for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-			if err := os.Remove(filepath.Join("publish", name)); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join("publish", name), snapshot[name], 0644); err != nil {
-				return err
-			}
-		}
-		if path := os.Getenv("GITHUB_ENV"); path != "" {
-			file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
-			if err != nil {
-				return err
-			}
-			_, writeErr := fmt.Fprintf(file, "MMDB_PUBLISH=true\nRELEASE_PUBLISH=true\nCN_REBUILT=%t\nASN_REBUILT=%t\n", rebuilt["cn.mmdb"], rebuilt["asn.mmdb"])
-			closeErr := file.Close()
-			if writeErr != nil {
-				return writeErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-		}
 	}
-
 	branchStatus := "unchanged"
 	releaseStatus := "skipped: no database changes"
 	if shouldCommit {
@@ -1461,11 +1469,9 @@ func publish(result buildResult, forceUpdate bool) error {
 		branchStatus = "skipped: incomplete database snapshot"
 		releaseStatus = "skipped: incomplete database snapshot"
 	}
-	summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
-	if summaryPath != "" {
-		file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644)
-		if err == nil {
-			fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- CN: %s\n- ASN: %s\n- mmdb branch: %s\n", forceUpdate, publicationStatus["cn.mmdb"], publicationStatus["asn.mmdb"], branchStatus)
+	if summaryPath := os.Getenv("GITHUB_STEP_SUMMARY"); summaryPath != "" {
+		if file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644); err == nil {
+			fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- CN: %s\n- ASN: %s\n- mmdb branch: %s\n", forceUpdate, status["cn.mmdb"], status["asn.mmdb"], branchStatus)
 			fmt.Fprintf(file, "- GitHub Release: %s\n", releaseStatus)
 			file.Close()
 		}
@@ -1475,7 +1481,6 @@ func publish(result buildResult, forceUpdate bool) error {
 	}
 	return nil
 }
-
 // publishReleaseOnly 在 mmdb 分支成功更新后发布同一份完整快照。
 func publishReleaseOnly() error {
 	repo := os.Getenv("GITHUB_REPOSITORY")
