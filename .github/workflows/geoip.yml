@@ -18,13 +18,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout GeoIP
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
 
       - name: Checkout private MaxMind sources
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Z0714Y/Y
           ref: main
@@ -49,15 +49,13 @@ jobs:
           test -s private/Maxmind/ASN.mmdb
 
       - name: Set up Go
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: Format Go sources
-        run: |
-          gofmt -w geoip.go geoip_test.go
-          git diff --check
+      - name: Check Go formatting
+        run: test -z "$(gofmt -l .)"
 
       - name: Run Go tests and static analysis
         run: |
