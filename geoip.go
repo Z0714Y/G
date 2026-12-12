@@ -642,7 +642,12 @@ func filterNonChinaPrefixes(textSet *netipx.IPSet, countryDBPath string) (*netip
 			country = record.RegisteredCountry
 		}
 		if country.ISOCode == "" {
-			country = record.RepresentedCountry
+			country = geoip2.CountryRecord{
+				Names:             record.RepresentedCountry.Names,
+				ISOCode:           record.RepresentedCountry.ISOCode,
+				GeoNameID:         record.RepresentedCountry.GeoNameID,
+				IsInEuropeanUnion: record.RepresentedCountry.IsInEuropeanUnion,
+			}
 		}
 		code := strings.ToUpper(strings.TrimSpace(country.ISOCode))
 		if code != "" && code != "CN" {
