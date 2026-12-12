@@ -444,3 +444,24 @@ func TestDownloadPrivateFileUsesPreloadedFile(t *testing.T) {
     t.Fatal("preloaded file was not passed to validator")
   }
 }
+
+func TestBuildStatus(t *testing.T) {
+  tests := []struct {
+    name   string
+    result buildResult
+    want   string
+  }{
+    {"both success", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Success: true}}, "success"},
+    {"partial", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Error: "failed"}}, "partial"},
+    {"both failed", buildResult{CN: databaseResult{Error: "failed"}, ASN: databaseResult{Error: "failed"}}, "failed"},
+    {"both disabled", buildResult{CN: databaseResult{Disabled: true}, ASN: databaseResult{Disabled: true}}, "disabled"},
+  }
+
+  for _, test := range tests {
+    t.Run(test.name, func(t *testing.T) {
+      if got := buildStatus(test.result); got != test.want {
+        t.Fatalf("buildStatus() = %q, want %q", got, test.want)
+      }
+    })
+  }
+}
