@@ -563,13 +563,13 @@ func TestFindChinaRecordIncludesRegisteredCountry(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"continent", "country", "registered_country"} {
-		if _, ok := got[field]; !ok {
+		if _, ok := got[mmdbtype.String(field)]; !ok {
 			t.Errorf("CN record is missing %q", field)
 		}
 	}
-	registeredCountry, ok := got["registered_country"].(mmdbtype.Map)
+	registeredCountry, ok := got[mmdbtype.String("registered_country")].(mmdbtype.Map)
 	if !ok || registeredCountry[mmdbtype.String("iso_code")] != mmdbtype.String("CN") {
-		t.Fatalf("registered_country = %#v, want CN", got["registered_country"])
+		t.Fatalf("registered_country = %#v, want CN", got[mmdbtype.String("registered_country")])
 	}
 	if len(fallbackChinaRecord()) != len(got) {
 		t.Fatalf("template record has %d fields, fallback has %d", len(got), len(fallbackChinaRecord()))
