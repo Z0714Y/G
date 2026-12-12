@@ -70,8 +70,9 @@ func TestBuildCNDatabaseWithoutCountryMMDB(t *testing.T) {
 	if err := buildCNDatabase("", output, builder, false); err != nil {
 		t.Fatalf("buildCNDatabase without Country.mmdb: %v", err)
 	}
-	if err := validateCNDatabase(output, false); err != nil {
-		t.Fatalf("validateCNDatabase without Country.mmdb: %v", err)
+	includePrivate := false
+	if err := validateCNDatabaseMode(output, &includePrivate); err != nil {
+		t.Fatalf("validateCNDatabaseMode without Country.mmdb: %v", err)
 	}
 }
 
@@ -88,7 +89,8 @@ func TestValidateCNDatabaseModeAcceptsHistoricalPrivateVariants(t *testing.T) {
 			if err := validateCNDatabaseMode(path, nil); err != nil {
 				t.Fatalf("historical database validation failed: %v", err)
 			}
-			if err := validateCNDatabase(path, !includePrivate); err == nil {
+			wrongPrivate := !includePrivate
+			if err := validateCNDatabaseMode(path, &wrongPrivate); err == nil {
 				t.Fatal("strict validation accepted the wrong PRIVATE state")
 			}
 		})
