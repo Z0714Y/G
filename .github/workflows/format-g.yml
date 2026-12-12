@@ -57,6 +57,4 @@ jobs:
         run: go vet ./...
 
       - name: Build and validate databases without publishing
-        env:
-          GITHUB_ACTIONS: "false"
-        run: go run .
+        run: env -u GITHUB_ACTIONS go run .
