@@ -1,4 +1,4 @@
-name: Format G Go sources
+name: G review checks
 
 on:
   push:
@@ -6,32 +6,27 @@ on:
       - fix/g-review-2026-12-12
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  format:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: fix/g-review-2026-12-12
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: true
 
-      - name: Format and commit
-        run: |
-          set -euo pipefail
-          gofmt -w geoip.go geoip_test.go
-          if git diff --quiet; then
-            echo "Go sources are already formatted."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- geoip.go geoip_test.go
-          git commit -m "Format Go sources"
-          git push origin HEAD:fix/g-review-2026-12-12
+      - name: Check Go formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Run static analysis
+        run: go vet ./...
