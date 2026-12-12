@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: "gomod"
-    directories: ["**/*"]
+    directories: ["/"]
     schedule:
       interval: "cron"
       cronjob: "0 3 * * *"

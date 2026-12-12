@@ -23,6 +23,20 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check Go formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Run Go tests and static analysis
+        run: |
+          go test ./...
+          go vet ./...
+
       - name: Checkout private MaxMind sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,20 +61,6 @@ jobs:
           test -s private/Maxmind/Country.mmdb
           test -s private/Maxmind/GeoLite2-Country-CSV.zip
           test -s private/Maxmind/ASN.mmdb
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Check Go formatting
-        run: test -z "$(gofmt -l .)"
-
-      - name: Run Go tests and static analysis
-        run: |
-          go test ./...
-          go vet ./...
 
       - name: Build, validate, and publish databases
         env:

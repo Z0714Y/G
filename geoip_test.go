@@ -14,23 +14,16 @@ import (
 	"go4.org/netipx"
 )
 
+func TestReadGeoIPConfigRejectsWrongFieldTypes(t *testing.T) {
+	if _, err := parseGeoIPConfig([]byte(`{"input":[{"database":"cn","enabled":"true"}]}`)); err == nil { t.Fatal("string enabled passed typed decoding") }
+	if _, err := parseGeoIPConfig([]byte(`{"input":[]}`)); err == nil { t.Fatal("empty input passed validation") }
+}
+
 func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
-	config := map[string]any{
-		"output": []any{
-			map[string]any{
-				"database": "cn",
-				"type":     "maxmindMMDB",
-				"action":   "output",
-				"args":     map[string]any{"outputDir": "./output", "outputName": "cn.mmdb"},
-			},
-			map[string]any{
-				"database": "asn",
-				"type":     "invalid",
-				"action":   "output",
-				"args":     map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
-			},
-		},
-	}
+	config := geoIPConfig{Output: []geoIPOutput{
+		{Database: "cn", Type: "maxmindMMDB", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./output", OutputName: "cn.mmdb"}},
+		{Database: "asn", Type: "invalid", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./wrong", OutputName: "wrong.mmdb"}},
+	}}
 
 	if _, err := validateOutputConfig(config, "cn"); err != nil {
 		t.Fatalf("valid CN output was blocked by invalid ASN output: %v", err)
@@ -39,19 +32,9 @@ func TestValidateOutputConfigIsolatesDatabaseOutputs(t *testing.T) {
 		t.Fatal("invalid ASN output unexpectedly passed validation")
 	}
 
-	config["output"] = []any{
-		map[string]any{
-			"database": "cn",
-			"type":     "invalid",
-			"action":   "output",
-			"args":     map[string]any{"outputDir": "./wrong", "outputName": "wrong.mmdb"},
-		},
-		map[string]any{
-			"database": "asn",
-			"type":     "maxmindMMDB",
-			"action":   "output",
-			"args":     map[string]any{"outputDir": "./output", "outputName": "asn.mmdb"},
-		},
+	config.Output = []geoIPOutput{
+		{Database: "cn", Type: "invalid", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./wrong", OutputName: "wrong.mmdb"}},
+		{Database: "asn", Type: "maxmindMMDB", Action: "output", Args: &geoIPOutputArgs{OutputDir: "./output", OutputName: "asn.mmdb"}},
 	}
 
 	if _, err := validateOutputConfig(config, "asn"); err != nil {
@@ -146,11 +129,10 @@ func TestValidateCNDatabaseModeAcceptsHistoricalPrivateVariants(t *testing.T) {
 			if err := buildCNDatabase("", path, builder, includePrivate); err != nil {
 				t.Fatal(err)
 			}
-			if err := validateCNDatabaseMode(path, nil); err != nil {
+			if err := validateHistoricalCNDatabase(path); err != nil {
 				t.Fatalf("historical database validation failed: %v", err)
 			}
-			wrongPrivate := !includePrivate
-			if err := validateCNDatabaseMode(path, &wrongPrivate); err == nil {
+			if err := validateCNDatabase(path, !includePrivate); err == nil {
 				t.Fatal("strict validation accepted the wrong PRIVATE state")
 			}
 		})
@@ -258,26 +240,7 @@ func TestProcessCNPrefixesAlwaysExcludesReservedRanges(t *testing.T) {
 	}
 }
 
-func TestArchiveEntrySizeAllowed(t *testing.T) {
-	tests := []struct {
-		total uint64
-		size  uint64
-		want  bool
-	}{
-		{0, 0, true},
-		{0, uint64(maxArchiveEntryBytes), true},
-		{0, uint64(maxArchiveEntryBytes) + 1, false},
-		{uint64(maxArchiveBytes), 0, true},
-		{uint64(maxArchiveBytes), 1, false},
-		{uint64(maxArchiveBytes) + 1, 0, false},
-	}
 
-	for _, test := range tests {
-		if got := archiveEntrySizeAllowed(test.total, test.size); got != test.want {
-			t.Errorf("archiveEntrySizeAllowed(%d, %d) = %t, want %t", test.total, test.size, got, test.want)
-		}
-	}
-}
 
 func TestValidateDatabaseFileRejectsCorruptHistory(t *testing.T) {
 	path := t.TempDir() + "/corrupt.mmdb"
@@ -486,26 +449,7 @@ func TestValidateStagedFile(t *testing.T) {
 	}
 }
 
-func TestBuildStatus(t *testing.T) {
-	tests := []struct {
-		name   string
-		result buildResult
-		want   string
-	}{
-		{"both success", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Success: true}}, "success"},
-		{"partial", buildResult{CN: databaseResult{Success: true}, ASN: databaseResult{Error: "failed"}}, "partial"},
-		{"both failed", buildResult{CN: databaseResult{Error: "failed"}, ASN: databaseResult{Error: "failed"}}, "failed"},
-		{"both disabled", buildResult{CN: databaseResult{Disabled: true}, ASN: databaseResult{Disabled: true}}, "disabled"},
-	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := buildStatus(test.result); got != test.want {
-				t.Fatalf("buildStatus() = %q, want %q", got, test.want)
-			}
-		})
-	}
-}
 
 func TestSHA256Consistency(t *testing.T) {
 	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
