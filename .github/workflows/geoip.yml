@@ -69,9 +69,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: go run .
 
+      - name: Publish GitHub Release before branches
+        if: ${{ success() && env.RELEASE_PUBLISH == 'true' }}
+        env:
+          PUBLISH_RELEASE_ONLY: "true"
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
+          CN_REBUILT: ${{ env.CN_REBUILT }}
+          ASN_REBUILT: ${{ env.ASN_REBUILT }}
+          GH_TOKEN: ${{ github.token }}
+        run: go run .
+
       - name: Publish mmdb branch
         id: publish_mmdb_branch
-        if: ${{ !cancelled() && env.MMDB_PUBLISH == 'true' }}
+        if: ${{ success() && env.MMDB_PUBLISH == 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -90,7 +100,7 @@ jobs:
           git push -f geoip HEAD:mmdb
 
       - name: Checkout R GeoIP
-        if: ${{ !cancelled() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
+        if: ${{ success() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Z0714Y/R
@@ -102,7 +112,7 @@ jobs:
 
       - name: Sync CN and ASN databases to R
         id: sync_r_geoip
-        if: ${{ !cancelled() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
+        if: ${{ success() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
         shell: bash
         env:
           TOKEN: ${{ secrets.TOKEN }}
@@ -230,16 +240,6 @@ jobs:
             echo "::error::R GeoIP Release 创建失败，请查看对应步骤日志。"
             exit 1
           fi
-
-      - name: Publish GitHub Release
-        if: ${{ !cancelled() && env.RELEASE_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
-        env:
-          PUBLISH_RELEASE_ONLY: "true"
-          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
-          CN_REBUILT: ${{ env.CN_REBUILT }}
-          ASN_REBUILT: ${{ env.ASN_REBUILT }}
-          GH_TOKEN: ${{ github.token }}
-        run: go run .
 
       - name: Purge jsDelivr cache
         if: ${{ !cancelled() && steps.publish_mmdb_branch.outcome == 'success' }}
