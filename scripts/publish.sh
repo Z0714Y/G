@@ -19,6 +19,7 @@ R_DIR="$WORK_DIR/r"
 G_OLD_SHA=""
 R_OLD_SHA=""
 G_NEW_SHA=""
+G_TARGET_SHA=""
 R_NEW_SHA=""
 G_TAG=""
 R_TAG=""
@@ -123,9 +124,22 @@ publish_draft() {
   [[ "$state" == "false" ]] || { echo "Release was not published: $repo/$tag" >&2; return 1; }
 }
 
+tag_target_sha() {
+  local repo="$1" token="$2" tag="$3" ref sha type
+  ref="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag")" || return 1
+  sha="$(jq -r .object.sha <<<"$ref")"
+  type="$(jq -r .object.type <<<"$ref")"
+  if [[ "$type" == "tag" ]]; then
+    ref="$(GH_TOKEN="$token" gh api "repos/$repo/git/tags/$sha")" || return 1
+    sha="$(jq -r .object.sha <<<"$ref")"
+  fi
+  [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] || return 1
+  printf "%s" "$sha"
+}
+
 cleanup_release() {
-  local repo="$1" token="$2" tag="$3" id="$4" notes="$5"
-  local metadata response current owned=false
+  local repo="$1" token="$2" tag="$3" id="$4" notes="$5" target="$6"
+  local metadata response current owned=false actual_target
   [[ -n "$tag" ]] || return 0
   if [[ -z "$id" ]]; then
     id="$(release_id "$repo" "$token" "$tag")" || return 1
@@ -149,7 +163,15 @@ cleanup_release() {
     fi
   fi
   if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
-    [[ "$owned" == true ]] || {
+    actual_target="$(tag_target_sha "$repo" "$token" "$tag")" || {
+      echo "Unable to resolve Release tag target: $repo/$tag" >&2
+      return 1
+    }
+    [[ "$actual_target" == "$target" ]] || {
+      echo "Refusing to delete a tag that no longer targets this transaction: $repo/$tag" >&2
+      return 1
+    }
+    [[ "$owned" == true || -z "$id" ]] || {
       echo "Refusing to delete an unverified Release tag: $repo/$tag" >&2
       return 1
     }
@@ -198,10 +220,10 @@ rollback() {
   local failed=false
   echo "::group::GeoIP transaction rollback"
   if [[ "$R_DRAFT_ATTEMPTED" == true ]]; then
-    cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" "$NOTES" || failed=true
+    cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" "$NOTES" "$R_NEW_SHA" || failed=true
   fi
   if [[ "$G_DRAFT_ATTEMPTED" == true ]]; then
-    cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" "$NOTES" || failed=true
+    cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" "$NOTES" "$G_TARGET_SHA" || failed=true
   fi
   if [[ "$R_PUSHED" == true ]]; then
     rollback_branch "$R_REPO" "$R_AUTH" "$R_DIR" GeoIP "$R_OLD_SHA" "$R_NEW_SHA" || failed=true
@@ -304,8 +326,10 @@ cn.mmdb: $CN_STATUS
 asn.mmdb SHA-256: $(sha256sum publish/asn.mmdb | awk '{print $1}')
 asn.mmdb: $ASN_STATUS"
 
+G_TARGET_SHA="$(remote_sha "$G_DIR" "$G_AUTH" main)"
+[[ "$G_TARGET_SHA" =~ ^[0-9a-f]{40,64}$ ]] || { echo "Unable to resolve G/main target SHA" >&2; exit 1; }
 G_DRAFT_ATTEMPTED=true
-G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" main "$NOTES" publish)"
+G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_TARGET_SHA" "$NOTES" publish)"
 G_PUSHED=true
 git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/mmdb:$G_OLD_SHA" origin HEAD:refs/heads/mmdb
 [[ "$(remote_sha "$G_DIR" "$G_AUTH" mmdb)" == "$G_NEW_SHA" ]] || {
