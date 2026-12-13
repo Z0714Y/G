@@ -98,7 +98,7 @@ verify_assets() {
 }
 
 create_draft() {
-  local repo="$1" token="$2" tag="$3" target="$4" notes="$5" dir="$6" id lookup metadata
+  local repo="$1" token="$2" tag="$3" target="$4" notes="$5" dir="$6" state_file="$7" id lookup metadata
   if lookup="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
     echo "Release tag already exists: $repo/$tag" >&2
     return 1
@@ -117,7 +117,7 @@ create_draft() {
     echo "Draft Release does not match this publication: $repo/$tag" >&2
     return 1
   }
-  printf '%s' "$id" > "$7"
+  printf '%s' "$id" > "$state_file"
   GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo" >/dev/null
   verify_assets "$repo" "$token" "$id"
   printf '%s' "$id"
