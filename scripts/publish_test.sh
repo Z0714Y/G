@@ -58,6 +58,7 @@ pass "concurrent branch update is preserved and rollback is refused"
 
 # Exercise the rollback coordinator for a successful G push followed by R push failure.
 read -r g_old g_new < <(setup_repo "$tmp/g" "$tmp/g-work")
+git -C "$tmp/g-work" push origin "$g_old:refs/heads/mmdb" >/dev/null 2>&1
 git -C "$tmp/g-work" push origin "$g_new:refs/heads/mmdb" >/dev/null 2>&1
 G_DIR="$tmp/g-work" G_OLD_SHA="$g_old" G_NEW_SHA="$g_new"
 G_PUSHED=true G_DRAFT_ATTEMPTED=true G_TAG="g-tag" G_RELEASE_ID=1 G_TARGET_SHA="$g_new"
@@ -69,6 +70,7 @@ pass "G branch is restored when the later R push did not complete"
 
 # R-only rollback after its branch push succeeds but Draft preparation fails.
 read -r r_old r_new < <(setup_repo "$tmp/r" "$tmp/r-work")
+git -C "$tmp/r-work" push origin "$r_old:refs/heads/GeoIP" >/dev/null 2>&1
 git -C "$tmp/r-work" push origin "$r_new:refs/heads/GeoIP" >/dev/null 2>&1
 R_DIR="$tmp/r-work" R_OLD_SHA="$r_old" R_NEW_SHA="$r_new"
 R_PUSHED=true R_DRAFT_ATTEMPTED=true R_TAG="r-tag" R_RELEASE_ID=2
@@ -80,7 +82,9 @@ pass "R branch is restored when its Draft preparation fails"
 # Both branches are restored when the second Release cannot be published.
 read -r g_old g_new < <(setup_repo "$tmp/both-g" "$tmp/both-g-work")
 read -r r_old r_new < <(setup_repo "$tmp/both-r" "$tmp/both-r-work")
+git -C "$tmp/both-g-work" push origin "$g_old:refs/heads/mmdb" >/dev/null 2>&1
 git -C "$tmp/both-g-work" push origin "$g_new:refs/heads/mmdb" >/dev/null 2>&1
+git -C "$tmp/both-r-work" push origin "$r_old:refs/heads/GeoIP" >/dev/null 2>&1
 git -C "$tmp/both-r-work" push origin "$r_new:refs/heads/GeoIP" >/dev/null 2>&1
 G_DIR="$tmp/both-g-work" G_OLD_SHA="$g_old" G_NEW_SHA="$g_new"
 R_DIR="$tmp/both-r-work" R_OLD_SHA="$r_old" R_NEW_SHA="$r_new"
