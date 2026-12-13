@@ -199,6 +199,8 @@ pass "nested annotated tags resolve to the final commit"
 
 # Exercise cleanup_release through the same deterministic gh mock.
 mock="$tmp/bin"
+export PATH="$mock:$PATH"
+hash -r
 MOCK_RELEASE_FILE="$tmp/cleanup-release"
 MOCK_TAG_FILE="$tmp/cleanup-tag"
 MOCK_TARGET=cccccccccccccccccccccccccccccccccccccccc
