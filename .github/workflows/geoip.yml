@@ -274,7 +274,7 @@ jobs:
 
       - name: Create R GeoIP Release
         id: create_r_geoip_release
-        if: ${{ steps.sync_r_geoip.outputs.updated == 'true' }}
+        if: ${{ success() && env.G_RELEASE_PUBLISHED == 'true' && steps.sync_r_geoip.outputs.updated == 'true' }}
         continue-on-error: true
         shell: bash
         env:
