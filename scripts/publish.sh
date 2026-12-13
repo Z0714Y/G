@@ -149,7 +149,7 @@ cleanup_release() {
   if [[ -n "$id" ]]; then
     if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
       jq -e --arg tag "$tag" --arg notes "$notes" --arg target "$target" \
-        '.tag_name == $tag and .target_commitish == $target and (.body | sub("\\n+$"; "")) == $notes' \
+        '.tag_name == $tag and .target_commitish == $target and (.body | sub("\n+$"; "")) == $notes' \
         <<<"$metadata" >/dev/null || {
           echo "Refusing to delete a Release that does not match this transaction: $repo/$tag" >&2
           return 1
