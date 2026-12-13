@@ -166,72 +166,74 @@ unset -f gh
 pass "nested annotated tags resolve to the final commit"
 
 # A timed-out Release DELETE is accepted only when a follow-up read confirms deletion.
-MOCK_RELEASE=present
-MOCK_TAG=present
+MOCK_RELEASE_FILE="$tmp/release-state"
+MOCK_TAG_FILE="$tmp/tag-state"
+: > "$MOCK_RELEASE_FILE"
+: > "$MOCK_TAG_FILE"
 gh() {
   case "$*" in
     *"repos/test/releases/123"*)
       if [[ "$*" == *"--method DELETE"* ]]; then
-        MOCK_RELEASE=absent
+        rm -f "$MOCK_RELEASE_FILE"
         return 1
       fi
-      if [[ "$MOCK_RELEASE" == absent ]]; then
+      if [[ ! -f "$MOCK_RELEASE_FILE" ]]; then
         echo "HTTP 404" >&2
         return 1
       fi
       printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
       ;;
     *"repos/test/git/ref/tags/test-tag"*)
-      if [[ "$MOCK_TAG" == absent ]]; then
+      if [[ ! -f "$MOCK_TAG_FILE" ]]; then
         echo "HTTP 404" >&2
         return 1
       fi
       printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
       ;;
     *"repos/test/git/refs/tags/test-tag"*)
-      MOCK_TAG=absent
+      rm -f "$MOCK_TAG_FILE"
       ;;
     *) echo "Unexpected cleanup mock: $*" >&2; return 1 ;;
   esac
 }
 cleanup_release test token test-tag 123 notes target
-eq "$MOCK_RELEASE" absent "ambiguous Release DELETE"
-eq "$MOCK_TAG" absent "tag cleanup after confirmed Release deletion"
+[[ ! -f "$MOCK_RELEASE_FILE" ]] || fail "ambiguous Release DELETE was not reconciled"
+[[ ! -f "$MOCK_TAG_FILE" ]] || fail "tag was not deleted after Release deletion was confirmed"
 unset -f gh
 pass "ambiguous Release deletion is reconciled against remote state"
 
 # A failed tag DELETE is accepted only when a follow-up read confirms the tag is gone.
-MOCK_RELEASE=present
-MOCK_TAG=present
+: > "$MOCK_RELEASE_FILE"
+: > "$MOCK_TAG_FILE"
 gh() {
   case "$*" in
     *"repos/test/releases/123"*)
       if [[ "$*" == *"--method DELETE"* ]]; then
-        MOCK_RELEASE=absent
+        rm -f "$MOCK_RELEASE_FILE"
         return 0
       fi
-      if [[ "$MOCK_RELEASE" == absent ]]; then
+      if [[ ! -f "$MOCK_RELEASE_FILE" ]]; then
         echo "HTTP 404" >&2
         return 1
       fi
       printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
       ;;
     *"repos/test/git/ref/tags/test-tag"*)
-      if [[ "$MOCK_TAG" == absent ]]; then
+      if [[ ! -f "$MOCK_TAG_FILE" ]]; then
         echo "HTTP 404" >&2
         return 1
       fi
       printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
       ;;
     *"repos/test/git/refs/tags/test-tag"*)
-      MOCK_TAG=absent
+      rm -f "$MOCK_TAG_FILE"
       return 1
       ;;
     *) echo "Unexpected tag cleanup mock: $*" >&2; return 1 ;;
   esac
 }
 cleanup_release test token test-tag 123 notes target
-eq "$MOCK_TAG" absent "ambiguous tag DELETE"
+[[ ! -f "$MOCK_TAG_FILE" ]] || fail "ambiguous tag DELETE was not reconciled"
 unset -f gh
 pass "ambiguous tag deletion is reconciled against remote state"
 
