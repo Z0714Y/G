@@ -134,7 +134,39 @@ cat > "$mock/gh" <<'MOCK'
 #!/usr/bin/env bash
 case "$*" in
   *"--method PATCH"*) exit 1 ;;
-  *"--jq .draft"*) printf '%s\n' "${MOCK_DRAFT_STATE:-false}" ;;
+  *"--jq .draft"*) printf '%s\\n' "${MOCK_DRAFT_STATE:-false}" ;;
+  *"releases/123"*)
+    if [[ "$*" == *"--method DELETE"* ]]; then
+      [[ "$MOCK_MODE" == release-delete-5xx ]] && { echo "HTTP 502" >&2; exit 1; }
+      rm -f "$MOCK_RELEASE_FILE"
+      [[ "$MOCK_MODE" == release-delete-timeout ]] && exit 1
+      exit 0
+    fi
+    case "$MOCK_MODE" in
+      release-403) echo "HTTP 403" >&2; exit 1 ;;
+      release-5xx) echo "HTTP 502" >&2; exit 1 ;;
+    esac
+    [[ -f "$MOCK_RELEASE_FILE" ]] || { echo "HTTP 404" >&2; exit 1; }
+    if [[ "$MOCK_MODE" == mismatch ]]; then
+      printf '{"tag_name":"other","name":"other","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
+    else
+      printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
+    fi
+    ;;
+  *"git/ref/tags/test-tag"*)
+    case "$MOCK_MODE" in
+      tag-403) echo "HTTP 403" >&2; exit 1 ;;
+      tag-5xx) echo "HTTP 502" >&2; exit 1 ;;
+    esac
+    [[ -f "$MOCK_TAG_FILE" ]] || { echo "HTTP 404" >&2; exit 1; }
+    printf '{"object":{"sha":"%s","type":"commit"}}' "$MOCK_TARGET"
+    ;;
+  *"git/refs/tags/test-tag"*)
+    [[ "$MOCK_MODE" == tag-delete-5xx ]] && { echo "HTTP 502" >&2; exit 1; }
+    rm -f "$MOCK_TAG_FILE"
+    [[ "$MOCK_MODE" == tag-delete-timeout ]] && exit 1
+    exit 0
+    ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -165,57 +197,8 @@ eq "$(tag_target_sha test token nested-tag)" "cccccccccccccccccccccccccccccccccc
 unset -f gh
 pass "nested annotated tags resolve to the final commit"
 
-# Exercise cleanup_release through an executable gh mock and persistent remote state.
-mock="$tmp/cleanup-bin"
-mkdir -p "$mock"
-cat > "$mock/gh" <<'MOCK'
-#!/usr/bin/env bash
-case "$*" in
-  *"releases/123"*)
-    if [[ "$*" == *"--method DELETE"* ]]; then
-      [[ "$MOCK_MODE" == release-delete-5xx ]] && { echo "HTTP 502" >&2; exit 1; }
-      rm -f "$MOCK_RELEASE_FILE"
-      [[ "$MOCK_MODE" == release-delete-timeout ]] && exit 1
-      exit 0
-    fi
-    case "$MOCK_MODE" in
-      release-403) echo "HTTP 403" >&2; exit 1 ;;
-      release-5xx) echo "HTTP 502" >&2; exit 1 ;;
-    esac
-    if [[ ! -f "$MOCK_RELEASE_FILE" ]]; then
-      echo "HTTP 404" >&2
-      exit 1
-    fi
-    if [[ "$MOCK_MODE" == mismatch ]]; then
-      printf '{"tag_name":"other","name":"other","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
-    else
-      printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
-    fi
-    ;;
-  *"git/ref/tags/test-tag"*)
-    case "$MOCK_MODE" in
-      tag-403) echo "HTTP 403" >&2; exit 1 ;;
-      tag-5xx) echo "HTTP 502" >&2; exit 1 ;;
-    esac
-    if [[ ! -f "$MOCK_TAG_FILE" ]]; then
-      echo "HTTP 404" >&2
-      exit 1
-    fi
-    printf '{"object":{"sha":"%s","type":"commit"}}' "$MOCK_TARGET"
-    ;;
-  *"git/refs/tags/test-tag"*)
-    [[ "$MOCK_MODE" == tag-delete-5xx ]] && { echo "HTTP 502" >&2; exit 1; }
-    rm -f "$MOCK_TAG_FILE"
-    [[ "$MOCK_MODE" == tag-delete-timeout ]] && exit 1
-    exit 0
-    ;;
-  *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
-esac
-MOCK
-chmod +x "$mock/gh"
-export PATH="$mock:$PATH"
-hash -r
-
+# Exercise cleanup_release through the same deterministic gh mock.
+mock="$tmp/bin"
 MOCK_RELEASE_FILE="$tmp/cleanup-release"
 MOCK_TAG_FILE="$tmp/cleanup-tag"
 MOCK_TARGET=cccccccccccccccccccccccccccccccccccccccc
