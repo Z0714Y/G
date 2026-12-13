@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-set -x
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export GITHUB_REPOSITORY="Z0714Y/G"
@@ -33,7 +32,7 @@ setup_repo() {
   local new
   new="$(git -C "$dir" rev-parse HEAD)"
   git -C "$dir" push origin HEAD:main >/dev/null 2>&1
-  printf '%s %s' "$old" "$new"
+  printf '%s %s\n' "$old" "$new"
 }
 
 tmp="$(mktemp -d)"
