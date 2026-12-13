@@ -307,7 +307,7 @@ func collectCNPrefixes(paths [3]string, hasCSV bool, texts []geoIPInput, cnDB st
 	if hasCSV {
 		count4, count6, err := parseMaxMindCountryCSV(paths, bld)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "CN CSV source skipped: %v\\n", err)
+			fmt.Fprintf(os.Stderr, "CN CSV source skipped: %v\n", err)
 		} else {
 			if count4 > 0 {
 				sourceCount4++
@@ -325,12 +325,12 @@ func collectCNPrefixes(paths [3]string, hasCSV bool, texts []geoIPInput, cnDB st
 		}
 		body, err := fetchSource(args.URI, "", maxSourceBytes)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\\n", name, err)
+			fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err)
 			continue
 		}
 		count, err := parseTextIPRanges(textBuilder, body, args.OnlyIPType)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\\n", name, err)
+			fmt.Fprintf(os.Stderr, "CN source %s skipped: %v\n", name, err)
 			continue
 		}
 		count4, count6 := 0, 0
@@ -339,7 +339,7 @@ func collectCNPrefixes(paths [3]string, hasCSV bool, texts []geoIPInput, cnDB st
 		} else {
 			count6 = count
 		}
-		fmt.Printf("CN source %s: IPv4=%d, IPv6=%d\\n", name, count4, count6)
+		fmt.Printf("CN source %s: IPv4=%d, IPv6=%d\n", name, count4, count6)
 		if count4 > 0 {
 			sourceCount4++
 		}
@@ -359,7 +359,7 @@ func collectCNPrefixes(paths [3]string, hasCSV bool, texts []geoIPInput, cnDB st
 	if err != nil {
 		return nil, fmt.Errorf("CN text source cross-check: %w", err)
 	}
-	fmt.Printf("CN text source cross-check: prefixes=%d, retained=%d\\n", before, len(textSet.Prefixes()))
+	fmt.Printf("CN text source cross-check: prefixes=%d, retained=%d\n", before, len(textSet.Prefixes()))
 	bld.AddSet(textSet)
 	if err := processCNPrefixes(bld); err != nil {
 		return nil, fmt.Errorf("CN range processing: %w", err)
