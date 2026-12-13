@@ -212,46 +212,47 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: go run .
 
-      - name: Roll back branches after failed publication
-        if: ${{ failure() && env.RELEASE_PREPARED == 'true' && env.G_RELEASE_PUBLISHED != 'true' }}
+      - name: Roll back G mmdb branch
+        if: ${{ failure() && env.RELEASE_PREPARED == 'true' && env.G_RELEASE_PUBLISHED != 'true' && env.MMDB_PUSH_ATTEMPTED == 'true' }}
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          TOKEN: ${{ secrets.TOKEN }}
         run: |
-          set -Eeuo pipefail
-
-          if [ "${MMDB_PUSH_ATTEMPTED:-}" = "true" ] && [ -n "${MMDB_NEW_SHA:-}" ]; then
-            git -C publish remote set-url geoip "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git"
-            CURRENT="$(git -C publish ls-remote geoip refs/heads/mmdb | awk '{print $1}')"
-            if [ "$CURRENT" = "$MMDB_NEW_SHA" ]; then
-              if [ "$MMDB_OLD_EXISTS" = "true" ]; then
-                git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip "$MMDB_OLD_SHA:refs/heads/mmdb"
-              else
-                git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip :refs/heads/mmdb
-              fi
-            elif [ "$CURRENT" != "$MMDB_OLD_SHA" ]; then
-              echo "::error::G/mmdb changed unexpectedly; automatic rollback was refused."
-              exit 1
+          set -euo pipefail
+          git -C publish remote set-url geoip "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          CURRENT="$(git -C publish ls-remote geoip refs/heads/mmdb | awk '{print $1}')"
+          if [ "$CURRENT" = "$MMDB_NEW_SHA" ]; then
+            if [ "$MMDB_OLD_EXISTS" = "true" ]; then
+              git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip "$MMDB_OLD_SHA:refs/heads/mmdb"
+            else
+              git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip :refs/heads/mmdb
             fi
+          elif [ "$CURRENT" != "$MMDB_OLD_SHA" ]; then
+            echo "::error::G/mmdb changed unexpectedly; automatic rollback was refused."
+            exit 1
           fi
 
-          if [ -d r-repo ] && [ -n "${R_NEW_SHA:-}" ]; then
-            R_AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-            git_r() {
-              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$R_AUTH" git -C r-repo "$@"
-            }
-            CURRENT="$(git_r ls-remote origin refs/heads/GeoIP | awk '{print $1}')"
-            if [ "$CURRENT" = "$R_NEW_SHA" ]; then
-              if [ "$R_OLD_EXISTS" = "true" ]; then
-                git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin "$R_OLD_SHA:refs/heads/GeoIP"
-              else
-                git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin :refs/heads/GeoIP
-              fi
-            elif [ "$CURRENT" != "$R_OLD_SHA" ]; then
-              echo "::error::R/GeoIP changed unexpectedly; automatic rollback was refused."
-              exit 1
+      - name: Roll back R GeoIP branch
+        if: ${{ failure() && env.RELEASE_PREPARED == 'true' && env.G_RELEASE_PUBLISHED != 'true' && env.R_NEW_SHA != '' }}
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          set -euo pipefail
+          R_AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git_r() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$R_AUTH" git -C r-repo "$@"
+          }
+          CURRENT="$(git_r ls-remote origin refs/heads/GeoIP | awk '{print $1}')"
+          if [ "$CURRENT" = "$R_NEW_SHA" ]; then
+            if [ "$R_OLD_EXISTS" = "true" ]; then
+              git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin "$R_OLD_SHA:refs/heads/GeoIP"
+            else
+              git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin :refs/heads/GeoIP
             fi
+          elif [ "$CURRENT" != "$R_OLD_SHA" ]; then
+            echo "::error::R/GeoIP changed unexpectedly; automatic rollback was refused."
+            exit 1
           fi
 
       - name: Remove unpublished GitHub Release draft
