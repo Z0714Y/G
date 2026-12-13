@@ -78,18 +78,18 @@ check_tag_available() {
 verify_assets() {
   local repo="$1" token="$2" id="$3" name expected asset_id digest file
   local metadata
-  metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id")"
+  metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id")" || return 1
   for name in cn.mmdb asn.mmdb; do
     expected="sha256:$(sha256sum "publish/$name" | awk '{print $1}')"
-    asset_id="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' <<<"$metadata")"
-    digest="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest // ""' <<<"$metadata")"
+    asset_id="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' <<<"$metadata")" || return 1
+    digest="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest // ""' <<<"$metadata")" || return 1
     [[ "$asset_id" =~ ^[0-9]+$ ]] || { echo "Missing Release asset: $repo/$name" >&2; return 1; }
     if [[ -n "$digest" ]]; then
       [[ "$digest" == "$expected" ]] || { echo "Release asset digest mismatch: $repo/$name" >&2; return 1; }
       continue
     fi
     file="$WORK_DIR/$(basename "$repo")-$name.verify"
-    GH_TOKEN="$token" gh api "repos/$repo/releases/assets/$asset_id" -H "Accept: application/octet-stream" > "$file"
+    GH_TOKEN="$token" gh api "repos/$repo/releases/assets/$asset_id" -H "Accept: application/octet-stream" > "$file" || return 1
     [[ "sha256:$(sha256sum "$file" | awk '{print $1}')" == "$expected" ]] || {
       echo "Release asset content mismatch: $repo/$name" >&2
       return 1
@@ -118,8 +118,8 @@ create_draft() {
     return 1
   }
   printf '%s' "$id" > "$state_file"
-  GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo" >/dev/null
-  verify_assets "$repo" "$token" "$id"
+  GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo" >/dev/null || return 1
+  verify_assets "$repo" "$token" "$id" || return 1
   printf '%s' "$id"
 }
 
