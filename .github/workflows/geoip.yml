@@ -191,7 +191,12 @@ jobs:
               echo "::error::Unable to fetch the latest R/GeoIP branch."
               exit 1
             fi
-            R_OLD_SHA="$(git -C r-repo rev-parse FETCH_HEAD)"
+            FETCHED_SHA="$(git -C r-repo rev-parse FETCH_HEAD)"
+            if [ "$FETCHED_SHA" = "$R_NEW_SHA" ]; then
+              echo "updated=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            R_OLD_SHA="$FETCHED_SHA"
             echo "R_OLD_EXISTS=true" >> "$GITHUB_ENV"
             echo "R_OLD_SHA=$R_OLD_SHA" >> "$GITHUB_ENV"
             if ! git -C r-repo rebase FETCH_HEAD; then
