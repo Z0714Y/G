@@ -2006,26 +2006,29 @@ func publishRelease(repo string, databases map[string][]byte, rebuilt map[string
 	if err != nil {
 		return "failed", fmt.Errorf("create Release %s: %w", tag, err)
 	}
+	cleanup := func(err error) (string, error) {
+		if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
+			return "failed: cleanup incomplete", errors.Join(err, cleanupErr)
+		}
+		return "failed", err
+	}
 	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
 		if err := uploadReleaseAssetData(release, repo, name, databases[name]); err != nil {
-			if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
-				return "failed: cleanup incomplete", fmt.Errorf("upload %s: %v; cleanup: %w", name, err, cleanupErr)
-			}
-			return "failed", fmt.Errorf("upload %s to Release %s: %w", name, tag, err)
+			return cleanup(fmt.Errorf("upload %s to Release %s: %w", name, tag, err))
 		}
 	}
 	if path := os.Getenv("GITHUB_ENV"); path != "" {
 		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
 		if err != nil {
-			return "failed", err
+			return cleanup(err)
 		}
 		_, writeErr := fmt.Fprintf(file, "RELEASE_ID=%d\nRELEASE_TAG=%s\nRELEASE_PREPARED=true\n", release.ID, tag)
 		closeErr := file.Close()
 		if writeErr != nil {
-			return "failed", writeErr
+			return cleanup(writeErr)
 		}
 		if closeErr != nil {
-			return "failed", closeErr
+			return cleanup(closeErr)
 		}
 	}
 	return "prepared: " + tag, nil
