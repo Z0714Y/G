@@ -23,3 +23,42 @@ jobs:
         run: go test ./...
       - name: Vet
         run: go vet ./...
+
+      - name: Checkout private MaxMind sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Z0714Y/Y
+          ref: main
+          token: ${{ secrets.TOKEN }}
+          path: .private-source
+          sparse-checkout: |
+            Maxmind/Country.mmdb
+            Maxmind/GeoLite2-Country-CSV.zip
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Build CN database with real sources without publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p private/Maxmind
+          cp .private-source/Maxmind/Country.mmdb private/Maxmind/Country.mmdb
+          cp .private-source/Maxmind/GeoLite2-Country-CSV.zip private/Maxmind/GeoLite2-Country-CSV.zip
+          cat > manual_cn_test.go <<'EOF'
+          package main
+
+          import "testing"
+
+          func TestManualCNBuild(t *testing.T) {
+            config, err := readGeoIPConfig()
+            if err != nil {
+              t.Fatal(err)
+            }
+            result := cnBuild(config)
+            if !result.Success {
+              t.Fatalf("CN build failed: %s", result.Error)
+            }
+            t.Logf("CN build succeeded: %s SHA-256=%s", result.Path, result.SHA256)
+          }
+          EOF
+          go test -run '^TestManualCNBuild -v
+          rm manual_cn_test.go
