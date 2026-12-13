@@ -214,6 +214,7 @@ esac
 MOCK
 chmod +x "$mock/gh"
 export PATH="$mock:$PATH"
+export PATH="$mock:$PATH"
 
 MOCK_RELEASE_FILE="$tmp/cleanup-release"
 MOCK_TAG_FILE="$tmp/cleanup-tag"
