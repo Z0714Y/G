@@ -1948,7 +1948,7 @@ func publishGitHubRelease(repo string, release githubRelease) error {
 	return nil
 }
 
-// deleteGitHubRelease 仅清理草稿及其本次创建的标签。
+// deleteGitHubRelease 仅删除未发布的草稿。
 func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
 	output, err := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
 	if err != nil {
@@ -1963,10 +1963,6 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
 	}
 	if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil); err != nil {
 		return fmt.Errorf("delete incomplete Release: %w", err)
-	}
-	endpoint := "repos/" + repo + "/git/refs/tags/" + url.PathEscape(tag)
-	if _, err := githubAPIRequest(http.MethodDelete, endpoint, nil); err != nil {
-		return fmt.Errorf("delete incomplete Release tag: %w", err)
 	}
 	return nil
 }
