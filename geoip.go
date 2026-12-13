@@ -2031,7 +2031,6 @@ func publishRelease(repo string, databases map[string][]byte, rebuilt map[string
 	return "prepared: " + tag, nil
 }
 
-
 // finalizeReleaseOnly publishes the prepared draft after both branches are synchronized.
 func finalizeReleaseOnly() error {
 	repo := os.Getenv("GITHUB_REPOSITORY")
