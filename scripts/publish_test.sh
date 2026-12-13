@@ -91,10 +91,193 @@ R_DIR="$tmp/both-r-work" R_OLD_SHA="$r_old" R_NEW_SHA="$r_new"
 G_PUSHED=true R_PUSHED=true
 G_DRAFT_ATTEMPTED=true R_DRAFT_ATTEMPTED=true
 G_TAG="both-g" R_TAG="both-r" G_RELEASE_ID=3 R_RELEASE_ID=4
+cleanup_calls="$tmp/cleanup-calls"
+cleanup_release() { printf '%s %s\\n' "$3" "$4" >> "$cleanup_calls"; }
 rollback
 eq "$(git -C "$tmp/both-g-work" ls-remote origin refs/heads/mmdb | awk '{print $1}')" "$g_old" "combined G rollback"
 eq "$(git -C "$tmp/both-r-work" ls-remote origin refs/heads/GeoIP | awk '{print $1}')" "$r_old" "combined R rollback"
-pass "both branch heads are restored after a later publication failure"
+eq "$(cat "$cleanup_calls")" 
+
+# Without a confirmed Release ID, cleanup must not touch a pre-existing tag.
+cleanup_release test token existing-tag "" "" "$g_new"
+pass "Release cleanup is skipped without confirmed transaction ownership"
+
+# Existing tags must not be treated as resources created by this transaction.
+gh() {
+  case "$MOCK_MODE:$*" in
+    preexisting:*git/ref/tags*) printf '{"ref":"refs/tags/test-tag"}';;
+    create:*git/ref/tags*) echo "HTTP 404" >&2; return 1;;
+    create:*releases/tags/test-tag*) printf '{"id":123}';;
+    create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes","draft":true,"assets":[]}';;
+    create:*release\ create*) return 0;;
+    create:*release\ upload*) return 1;;
+    *) echo "Unexpected mock command: $*" >&2; return 1;;
+  esac
+}
+state="$tmp/preexisting-id"
+if MOCK_MODE=preexisting create_draft test token test-tag target notes publish "$state"; then
+  fail "create_draft accepted a pre-existing tag"
+fi
+[[ ! -s "$state" ]] || fail "pre-existing tag was recorded as transaction-owned"
+pass "pre-existing tags are not recorded for cleanup"
+
+state="$tmp/created-id"
+if MOCK_MODE=create create_draft test token test-tag target notes publish "$state"; then
+  fail "mock asset upload unexpectedly succeeded"
+fi
+eq "$(cat "$state")" "123" "created Draft ownership state"
+unset -f gh
+pass "a confirmed Draft is recorded before asset upload, allowing safe cleanup after upload failure"
+
+# A publish request can time out after succeeding remotely; inspect remote state before failing.
+mock="$tmp/bin"
+mkdir -p "$mock"
+cat > "$mock/gh" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  *"--method PATCH"*) exit 1 ;;
+  *"--jq .draft"*) printf '%s\n' "${MOCK_DRAFT_STATE:-false}" ;;
+  *) exit 1 ;;
+esac
+MOCK
+chmod +x "$mock/gh"
+PATH="$mock:$PATH" MOCK_DRAFT_STATE=false publish_draft test token 1 tag
+pass "publish timeout is accepted when remote state confirms publication"
+if PATH="$mock:$PATH" MOCK_DRAFT_STATE=true publish_draft test token 1 tag; then
+  fail "publish_draft accepted a still-draft Release"
+fi
+pass "publish failure is detected when remote state remains draft"
+
+# Resolve nested annotated tags until the final commit object.
+gh() {
+  case "$*" in
+    *git/ref/tags/nested-tag*)
+      printf '{"object":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","type":"tag"}}'
+      ;;
+    *git/tags/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa*)
+      printf '{"object":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","type":"tag"}}'
+      ;;
+    *git/tags/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb*)
+      printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
+      ;;
+    *) echo "Unexpected nested-tag mock: $*" >&2; return 1 ;;
+  esac
+}
+eq "$(tag_target_sha test token nested-tag)" "cccccccccccccccccccccccccccccccccccccccc" "nested annotated tag target"
+unset -f gh
+pass "nested annotated tags resolve to the final commit"
+
+unset -f cleanup_release
+source "$ROOT/scripts/publish.sh"
+rm -rf "$WORK_DIR"
+
+# Exercise cleanup_release with a stateful shell mock.
+MOCK_RELEASE_FILE="$tmp/cleanup-release"
+MOCK_TAG_FILE="$tmp/cleanup-tag"
+MOCK_TARGET=cccccccccccccccccccccccccccccccccccccccc
+MOCK_MODE_FILE="$tmp/cleanup-mode"
+
+gh() {
+  local mode
+  mode="$(cat "$MOCK_MODE_FILE")"
+  case "$*" in
+    *"releases/123"*)
+      if [[ "$*" == *"--method DELETE"* ]]; then
+        [[ "$mode" == release-delete-5xx ]] && { echo "HTTP 502" >&2; return 1; }
+        rm -f "$MOCK_RELEASE_FILE"
+        [[ "$mode" == release-delete-timeout ]] && return 1
+        return 0
+      fi
+      case "$mode" in
+        release-403) echo "HTTP 403" >&2; return 1 ;;
+        release-5xx) echo "HTTP 502" >&2; return 1 ;;
+      esac
+      [[ -f "$MOCK_RELEASE_FILE" ]] || { echo "HTTP 404" >&2; return 1; }
+      if [[ "$mode" == mismatch ]]; then
+        printf '{"tag_name":"other","name":"other","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
+      else
+        printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
+      fi
+      ;;
+    *"git/ref/tags/test-tag"*)
+      case "$mode" in
+        tag-403) echo "HTTP 403" >&2; return 1 ;;
+        tag-5xx) echo "HTTP 502" >&2; return 1 ;;
+      esac
+      [[ -f "$MOCK_TAG_FILE" ]] || { echo "HTTP 404" >&2; return 1; }
+      printf '{"object":{"sha":"%s","type":"commit"}}' "$MOCK_TARGET"
+      ;;
+    *"git/refs/tags/test-tag"*)
+      [[ "$mode" == tag-delete-5xx ]] && { echo "HTTP 502" >&2; return 1; }
+      rm -f "$MOCK_TAG_FILE"
+      [[ "$mode" == tag-delete-timeout ]] && return 1
+      return 0
+      ;;
+    *) echo "Unexpected gh call: $*" >&2; return 1 ;;
+  esac
+}
+
+run_cleanup() {
+  local mode="$1" expected="$2"
+  printf "%s" "$mode" > "$MOCK_MODE_FILE"
+  : > "$MOCK_RELEASE_FILE"
+  : > "$MOCK_TAG_FILE"
+  if [[ "$expected" == success ]]; then
+    cleanup_release test token test-tag 123 notes "$MOCK_TARGET" ||
+      fail "cleanup unexpectedly failed in $mode"
+  elif cleanup_release test token test-tag 123 notes "$MOCK_TARGET"; then
+    fail "cleanup unexpectedly succeeded in $mode"
+  fi
+}
+
+printf '%s' release-403 > "$MOCK_MODE_FILE"
+if response="$(GH_TOKEN=token gh api repos/test/releases/123 2>&1)"; then
+  fail "cleanup mock accepted a Release 403"
+fi
+[[ "$response" == *"HTTP 403"* ]] || fail "cleanup mock did not return HTTP 403: $response"
+pass "cleanup mock returns the configured Release 403"
+
+run_cleanup release-403 failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "403 must preserve Release and tag"
+pass "Release 403 fails closed"
+
+run_cleanup release-5xx failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "5xx must preserve Release and tag"
+pass "Release 5xx fails closed"
+
+run_cleanup tag-403 failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "tag 403 must preserve Release and tag"
+pass "Tag 403 fails closed"
+
+run_cleanup tag-5xx failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "tag 5xx must preserve Release and tag"
+pass "Tag 5xx fails closed"
+
+run_cleanup mismatch failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "metadata mismatch must preserve Release and tag"
+pass "Release metadata mismatch prevents deletion"
+
+run_cleanup release-delete-timeout success
+[[ ! -f "$MOCK_RELEASE_FILE" && ! -f "$MOCK_TAG_FILE" ]] || fail "Release timeout reconciliation failed"
+pass "Release DELETE timeout is reconciled by remote 404"
+
+run_cleanup tag-delete-timeout success
+[[ ! -f "$MOCK_RELEASE_FILE" && ! -f "$MOCK_TAG_FILE" ]] || fail "tag timeout reconciliation failed"
+pass "Tag DELETE timeout is reconciled by remote 404"
+
+run_cleanup release-delete-5xx failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "Release 5xx must preserve Release and tag"
+pass "Release DELETE 5xx preserves the Release and tag"
+
+run_cleanup tag-delete-5xx failure
+[[ ! -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "Tag DELETE 5xx must preserve the remaining tag"
+pass "Tag DELETE 5xx fails closed when the tag remains"
+
+unset -f gh
+
+echo "All publish transaction tests passed."
+both-r 4\\nboth-g 3' "published G and Draft R cleanup order"
+pass "published G Release and R Draft are both scheduled for cleanup after R publication failure"
 
 # Without a confirmed Release ID, cleanup must not touch a pre-existing tag.
 cleanup_release test token existing-tag "" "" "$g_new"
