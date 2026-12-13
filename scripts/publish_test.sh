@@ -165,6 +165,8 @@ eq "$(tag_target_sha test token nested-tag)" "cccccccccccccccccccccccccccccccccc
 unset -f gh
 pass "nested annotated tags resolve to the final commit"
 
+unset -f cleanup_release
+
 # Exercise cleanup_release with a stateful shell mock.
 MOCK_RELEASE_FILE="$tmp/cleanup-release"
 MOCK_TAG_FILE="$tmp/cleanup-tag"
