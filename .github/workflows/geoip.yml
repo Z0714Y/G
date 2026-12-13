@@ -99,6 +99,11 @@ jobs:
           NEW_SHA="$(git rev-parse HEAD)"
           echo "MMDB_NEW_SHA=$NEW_SHA" >> "$GITHUB_ENV"
           if [ "$MMDB_OLD_EXISTS" = "true" ]; then
+            git fetch geoip refs/heads/mmdb
+            test "$(git rev-parse FETCH_HEAD)" = "$MMDB_OLD_SHA"
+          fi
+          echo "MMDB_PUSH_ATTEMPTED=true" >> "$GITHUB_ENV"
+          if [ "$MMDB_OLD_EXISTS" = "true" ]; then
             git push --force-with-lease="refs/heads/mmdb:$MMDB_OLD_SHA" geoip "$NEW_SHA:refs/heads/mmdb"
           else
             git push --force-with-lease="refs/heads/mmdb:" geoip "$NEW_SHA:refs/heads/mmdb"
@@ -216,7 +221,7 @@ jobs:
           set -Eeuo pipefail
 
           git -C publish remote set-url geoip "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git"
-          if [ -n "${MMDB_NEW_SHA:-}" ]; then
+          if [ "${MMDB_PUSH_ATTEMPTED:-}" = "true" ] && [ -n "${MMDB_NEW_SHA:-}" ]; then
             CURRENT="$(git -C publish ls-remote geoip refs/heads/mmdb | awk '{print $1}')"
             if [ "$CURRENT" = "$MMDB_NEW_SHA" ]; then
               if [ "$MMDB_OLD_EXISTS" = "true" ]; then
