@@ -1436,24 +1436,23 @@ func hasCompleteSnapshot(snapshot map[string][]byte) bool {
 }
 
 // preparePublication 根据触发方式准备完整数据库快照。
-func readPreviousSnapshot(repo, branchSHA string, branchExists bool) (map[string]string, map[string][]byte) {
+func readPreviousSnapshot(repo, branchSHA string, branchExists bool) (map[string]string, map[string][]byte, error) {
 	hashes := make(map[string]string, 2)
 	databases := make(map[string][]byte, 2)
 	if !branchExists {
-		return hashes, databases
+		return hashes, databases, nil
 	}
 	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
 		data, found, err := downloadDatabase(repo, branchSHA, name)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "previous %s skipped: %v\n", name, err)
-			continue
+			return nil, nil, fmt.Errorf("read previous %s: %w", name, err)
 		}
 		if found {
 			hashes[name] = sha256Bytes(data)
 			databases[name] = data
 		}
 	}
-	return hashes, databases
+	return hashes, databases, nil
 }
 
 func prepareDatabasePublication(result buildResult, oldHashes map[string]string, oldDatabases map[string][]byte) (map[string]bool, map[string][]byte, map[string]bool, map[string]string) {
@@ -1562,7 +1561,10 @@ func preparePublication(result buildResult, forceUpdate bool) error {
 	if err != nil {
 		return err
 	}
-	oldHashes, oldDatabases := readPreviousSnapshot(repo, branchSHA, branchExists)
+	oldHashes, oldDatabases, err := readPreviousSnapshot(repo, branchSHA, branchExists)
+	if err != nil {
+		return err
+	}
 	changed, successful, rebuilt, status := prepareDatabasePublication(result, oldHashes, oldDatabases)
 	snapshot := make(map[string][]byte, 2)
 	for name, data := range oldDatabases {
