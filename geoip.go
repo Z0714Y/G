@@ -299,7 +299,6 @@ func cnBuild(config geoIPConfig) databaseResult {
 	return databaseResult{Success: true, Path: out, SHA256: hash}
 }
 
-
 // collectCNPrefixes 获取并合并 CSV 与文本源中的中国 IP 网段。
 func collectCNPrefixes(paths [3]string, hasCSV bool, texts []geoIPInput, cnDB string) (*netipx.IPSetBuilder, error) {
 	bld, textBuilder := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
