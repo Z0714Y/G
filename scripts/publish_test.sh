@@ -106,7 +106,7 @@ gh() {
     preexisting:*git/ref/tags*) printf '{"ref":"refs/tags/test-tag"}';;
     create:*git/ref/tags*) echo "HTTP 404" >&2; return 1;;
     create:*releases/tags/test-tag*) printf '{"id":123}';;
-    create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes","draft":true,"assets":[]}';;
+    create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"cccccccccccccccccccccccccccccccccccccccc","body":"notes","draft":true,"assets":[]}';;
     create:*release\ create*) return 0;;
     create:*release\ upload*) return 1;;
     *) echo "Unexpected mock command: $*" >&2; return 1;;
@@ -181,7 +181,7 @@ case "$*" in
       echo "HTTP 404" >&2
       exit 1
     fi
-    printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
+    printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"cccccccccccccccccccccccccccccccccccccccc","body":"notes"}'
     ;;
   *"repos/test/git/ref/tags/test-tag"*)
     if [[ ! -f "$MOCK_TAG_FILE" ]]; then
@@ -205,7 +205,7 @@ MOCK_TAG_FILE="$tmp/tag-state"
 : > "$MOCK_RELEASE_FILE"
 : > "$MOCK_TAG_FILE"
 PATH="$mock:$PATH" MOCK_MODE=release-timeout MOCK_RELEASE_FILE="$MOCK_RELEASE_FILE" MOCK_TAG_FILE="$MOCK_TAG_FILE" \
-  cleanup_release test token test-tag 123 notes target
+  cleanup_release test token test-tag 123 notes cccccccccccccccccccccccccccccccccccccccc
 [[ ! -f "$MOCK_RELEASE_FILE" ]] || fail "ambiguous Release DELETE was not reconciled"
 [[ ! -f "$MOCK_TAG_FILE" ]] || fail "tag was not deleted after Release deletion was confirmed"
 pass "ambiguous Release deletion is reconciled against remote state"
@@ -213,7 +213,7 @@ pass "ambiguous Release deletion is reconciled against remote state"
 : > "$MOCK_RELEASE_FILE"
 : > "$MOCK_TAG_FILE"
 PATH="$mock:$PATH" MOCK_MODE=tag-timeout MOCK_RELEASE_FILE="$MOCK_RELEASE_FILE" MOCK_TAG_FILE="$MOCK_TAG_FILE" \
-  cleanup_release test token test-tag 123 notes target
+  cleanup_release test token test-tag 123 notes cccccccccccccccccccccccccccccccccccccccc
 [[ ! -f "$MOCK_TAG_FILE" ]] || fail "ambiguous tag DELETE was not reconciled"
 pass "ambiguous tag deletion is reconciled against remote state"
 
