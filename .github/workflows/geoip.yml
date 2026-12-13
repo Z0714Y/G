@@ -17,7 +17,7 @@ jobs:
   validate:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout GeoIP
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,6 +37,41 @@ jobs:
         run: |
           go test ./...
           go vet ./...
+
+      - name: Checkout private MaxMind sources
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Z0714Y/Y
+          ref: main
+          token: ${{ secrets.TOKEN }}
+          path: .private-source
+          sparse-checkout: |
+            Maxmind/Country.mmdb
+            Maxmind/GeoLite2-Country-CSV.zip
+            Maxmind/ASN.mmdb
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage private MaxMind sources
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          mkdir -p private/Maxmind
+          cp .private-source/Maxmind/Country.mmdb private/Maxmind/Country.mmdb
+          cp .private-source/Maxmind/GeoLite2-Country-CSV.zip private/Maxmind/GeoLite2-Country-CSV.zip
+          cp .private-source/Maxmind/ASN.mmdb private/Maxmind/ASN.mmdb
+          test -s private/Maxmind/Country.mmdb
+          test -s private/Maxmind/GeoLite2-Country-CSV.zip
+          test -s private/Maxmind/ASN.mmdb
+
+      - name: Build and prepare snapshot without publishing
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GITHUB_EVENT_NAME: pull_request
+          FORCE_UPDATE: "false"
+          GH_TOKEN: ${{ github.token }}
+        run: go run .
 
   build:
     if: github.event_name != 'pull_request'
