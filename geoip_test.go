@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -617,5 +618,58 @@ func TestFilterNonChinaPrefixes(t *testing.T) {
 	}
 	if !filtered.Contains(netip.MustParseAddr("2.0.1.1")) {
 		t.Fatal("unclassified part of a partially overlapping range was removed")
+	}
+}
+
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestReadPreviousSnapshot(t *testing.T) {
+	tests := []struct {
+		name         string
+		branchExists bool
+		status       int
+		wantErr      bool
+		wantCalls    int
+	}{
+		{"missing branch", false, 0, false, 0},
+		{"missing historical files", true, http.StatusNotFound, false, 2},
+		{"historical source unavailable", true, http.StatusServiceUnavailable, true, maxHTTPAttempts},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			previousClient := client
+			client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				calls++
+				header := make(http.Header)
+				if test.status == http.StatusServiceUnavailable {
+					header.Set("Retry-After", "0")
+				}
+				return &http.Response{
+					StatusCode: test.status,
+					Header:     header,
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    request,
+				}, nil
+			})}
+			defer func() { client = previousClient }()
+
+			hashes, databases, err := readPreviousSnapshot("owner/repo", "commit-sha", test.branchExists)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("readPreviousSnapshot() error = %v, wantErr %t", err, test.wantErr)
+			}
+			if calls != test.wantCalls {
+				t.Fatalf("HTTP calls = %d, want %d", calls, test.wantCalls)
+			}
+			if err == nil && (len(hashes) != 0 || len(databases) != 0) {
+				t.Fatalf("missing snapshot returned data: hashes=%v databases=%v", hashes, databases)
+			}
+		})
 	}
 }
