@@ -621,11 +621,11 @@ func parsePrefix(line string) (netip.Prefix, error) {
 }
 
 func processCNPrefixes(bld *netipx.IPSetBuilder) error {
-	private, err := reservedIPSet()
+	sets, err := loadPrivateIPSets()
 	if err != nil {
 		return err
 	}
-	bld.RemoveSet(private)
+	bld.RemoveSet(sets.reserved)
 	return nil
 }
 
@@ -667,15 +667,6 @@ var loadPrivateIPSets = sync.OnceValues(func() (privateIPSets, error) {
 	return privateIPSets{reserved: reserved, writer: writer}, nil
 })
 
-func reservedIPSet() (*netipx.IPSet, error) {
-	sets, err := loadPrivateIPSets()
-	return sets.reserved, err
-}
-func writerPrivateIPSet() (*netipx.IPSet, error) {
-	sets, err := loadPrivateIPSets()
-	return sets.writer, err
-}
-
 // --- CN MMDB 写入与校验 ---
 // buildCNDatabase 将已完成 PRIVATE 排除处理的 CN 网段写入 MMDB，并追加 PRIVATE 分类。
 func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, includePrivate bool) error {
@@ -703,10 +694,11 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
 
 	var privateSet *netipx.IPSet
 	if includePrivate {
-		privateSet, err = writerPrivateIPSet()
+		sets, err := loadPrivateIPSets()
 		if err != nil {
 			return err
 		}
+		privateSet = sets.writer
 	}
 	cnSet, err := cnBuilder.IPSet()
 	if err != nil {
@@ -779,6 +771,24 @@ func buildCNDatabase(sourcePath, out string, cnBuilder *netipx.IPSetBuilder, inc
 	return nil
 }
 
+func chinaRecord(country, registeredCountry, continent mmdbtype.Map) mmdbtype.Map {
+	return mmdbtype.Map{
+		"continent":          continent,
+		"country":            country,
+		"registered_country": registeredCountry,
+	}
+}
+
+func asiaContinentRecord() mmdbtype.Map {
+	return mmdbtype.Map{
+		"code": mmdbtype.String("AS"),
+		"names": mmdbtype.Map{
+			"en":    mmdbtype.String("Asia"),
+			"zh-CN": mmdbtype.String("亚洲"),
+		},
+	}
+}
+
 func fallbackChinaRecord() mmdbtype.Map {
 	country := mmdbtype.Map{
 		"names": mmdbtype.Map{
@@ -787,17 +797,7 @@ func fallbackChinaRecord() mmdbtype.Map {
 		},
 		"iso_code": mmdbtype.String("CN"),
 	}
-	return mmdbtype.Map{
-		"continent": mmdbtype.Map{
-			"code": mmdbtype.String("AS"),
-			"names": mmdbtype.Map{
-				"en":    mmdbtype.String("Asia"),
-				"zh-CN": mmdbtype.String("亚洲"),
-			},
-		},
-		"country":            country,
-		"registered_country": country,
-	}
+	return chinaRecord(country, country, asiaContinentRecord())
 }
 
 func countryOf(record geoip2.Country) geoip2.CountryRecord {
@@ -829,10 +829,6 @@ func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
 		if registeredCountry.ISOCode == "" {
 			registeredCountry = country
 		}
-		result := mmdbtype.Map{
-			"country":            countryRecord(country),
-			"registered_country": countryRecord(registeredCountry),
-		}
 		continent := mmdbtype.Map{}
 		if record.Continent.Code != "" {
 			continent["code"] = mmdbtype.String(record.Continent.Code)
@@ -844,13 +840,9 @@ func findChinaRecord(source *maxminddb.Reader) (mmdbtype.Map, error) {
 			continent["geoname_id"] = mmdbtype.Uint32(uint32(record.Continent.GeoNameID))
 		}
 		if len(continent) == 0 {
-			continent = mmdbtype.Map{
-				"code":  mmdbtype.String("AS"),
-				"names": mmdbtype.Map{"en": mmdbtype.String("Asia"), "zh-CN": mmdbtype.String("亚洲")},
-			}
+			continent = asiaContinentRecord()
 		}
-		result["continent"] = continent
-		return result, nil
+		return chinaRecord(countryRecord(country), countryRecord(registeredCountry), continent), nil
 	}
 	return nil, errors.New("Country.mmdb contains no CN record")
 }
@@ -1196,6 +1188,23 @@ func fetchSource(uri, token string, maxBytes int64) ([]byte, error) {
 
 // fetchHTTP 统一处理 HTTPS GET、鉴权、响应大小限制和临时错误重试。
 func fetchHTTP(uri, token string, maxBytes int64) ([]byte, int, error) {
+	headers := make(http.Header)
+	headers.Set("User-Agent", "GeoIP/1.0")
+	if token != "" {
+		headers.Set("Authorization", "Bearer "+token)
+	}
+	body, status, err := requestHTTP(http.MethodGet, uri, nil, headers, maxBytes, true)
+	if err != nil {
+		return nil, 0, err
+	}
+	if retryableHTTPStatus(status) {
+		return nil, 0, fmt.Errorf("HTTP %d", status)
+	}
+	return body, status, nil
+}
+
+// requestHTTP 统一处理 HTTPS 请求、鉴权重定向、响应大小限制和可重试错误。
+func requestHTTP(method, uri string, body []byte, headers http.Header, maxBytes int64, retry bool) ([]byte, int, error) {
 	parsedURL, err := url.Parse(uri)
 	if err != nil || parsedURL.Scheme != "https" || parsedURL.Hostname() == "" || parsedURL.User != nil {
 		return nil, 0, errors.New("request URL must be a valid HTTPS URL without user information")
@@ -1204,37 +1213,34 @@ func fetchHTTP(uri, token string, maxBytes int64) ([]byte, int, error) {
 		return nil, 0, errors.New("response size limit must be positive")
 	}
 
+	requestClient := *client
+	if maxBytes > maxSourceBytes {
+		requestClient.Timeout = largeDownloadTimeout
+	}
+	checkRedirect := requestClient.CheckRedirect
+	requestClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if next.URL.Scheme != "https" {
+			return fmt.Errorf("%w: HTTPS required", errUnsafeRedirect)
+		}
+		if headers.Get("Authorization") != "" && len(via) > 0 && next.URL.Host != via[0].URL.Host {
+			return fmt.Errorf("%w: authenticated request cannot change host", errUnsafeRedirect)
+		}
+		if checkRedirect != nil {
+			return checkRedirect(next, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+
 	var lastErr error
 	for attempt := 1; attempt <= maxHTTPAttempts; attempt++ {
-		req, err := http.NewRequest(http.MethodGet, uri, nil)
+		req, err := http.NewRequest(method, uri, bytes.NewReader(body))
 		if err != nil {
 			return nil, 0, err
 		}
-		req.Header.Set("User-Agent", "GeoIP/1.0")
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-
-		requestClient := *client
-		if maxBytes > maxSourceBytes {
-			requestClient.Timeout = largeDownloadTimeout
-		}
-		checkRedirect := requestClient.CheckRedirect
-		requestClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			if next.URL.Scheme != "https" {
-				return fmt.Errorf("%w: HTTPS required", errUnsafeRedirect)
-			}
-			if token != "" && len(via) > 0 && next.URL.Host != via[0].URL.Host {
-				return fmt.Errorf("%w: authenticated request cannot change host", errUnsafeRedirect)
-			}
-			if checkRedirect != nil {
-				return checkRedirect(next, via)
-			}
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return nil
-		}
+		req.Header = headers.Clone()
 		resp, err := requestClient.Do(req)
 		if err != nil {
 			if errors.Is(err, errUnsafeRedirect) {
@@ -1242,29 +1248,25 @@ func fetchHTTP(uri, token string, maxBytes int64) ([]byte, int, error) {
 			}
 			lastErr = err
 		} else {
-			body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 			resp.Body.Close()
 			if readErr != nil {
 				lastErr = readErr
-			} else if int64(len(body)) > maxBytes {
+			} else if int64(len(data)) > maxBytes {
 				return nil, resp.StatusCode, fmt.Errorf("response exceeds %d MiB", maxBytes/(1<<20))
-			} else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				return body, resp.StatusCode, nil
-			} else {
-				if !retryableHTTPStatus(resp.StatusCode) {
-					return body, resp.StatusCode, nil
-				}
+			} else if retry && retryableHTTPStatus(resp.StatusCode) && attempt < maxHTTPAttempts {
 				lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-				if attempt < maxHTTPAttempts {
-					time.Sleep(httpRetryDelay(resp, attempt))
-					continue
-				}
+				time.Sleep(httpRetryDelay(resp, attempt))
+				continue
+			} else {
+				return data, resp.StatusCode, nil
 			}
 		}
 
-		if attempt < maxHTTPAttempts {
-			time.Sleep(time.Duration(attempt*2) * time.Second)
+		if !retry || attempt == maxHTTPAttempts {
+			break
 		}
+		time.Sleep(time.Duration(attempt*2) * time.Second)
 	}
 	return nil, 0, lastErr
 }
@@ -2061,64 +2063,32 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
 	}
 
 	var requestBody []byte
-	var err error
 	if payload != nil {
+		var err error
 		requestBody, err = json.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	url := "https://api.github.com/" + endpoint
-	var lastErr error
-	for attempt := 1; attempt <= maxHTTPAttempts; attempt++ {
-		req, err := http.NewRequest(method, url, bytes.NewReader(requestBody))
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("User-Agent", "GeoIP/1.0")
-		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		if payload != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-
-		resp, err := client.Do(req)
-		if err != nil {
-			lastErr = err
-			if method != http.MethodPost && attempt < maxHTTPAttempts {
-				time.Sleep(time.Duration(attempt*2) * time.Second)
-				continue
-			}
-			break
-		}
-
-		const maxAPIResponseBytes = 4 * 1024 * 1024
-		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
-		resp.Body.Close()
-		if readErr != nil {
-			lastErr = readErr
-			if method != http.MethodPost && attempt < maxHTTPAttempts {
-				time.Sleep(time.Duration(attempt*2) * time.Second)
-				continue
-			}
-			break
-		}
-		if len(data) > maxAPIResponseBytes {
-			return nil, errors.New("GitHub API response exceeds 4 MiB")
-		}
-		if method != http.MethodPost && retryableHTTPStatus(resp.StatusCode) && attempt < maxHTTPAttempts {
-			lastErr = fmt.Errorf("GitHub API %s %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(data)))
-			time.Sleep(httpRetryDelay(resp, attempt))
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("GitHub API %s %s: HTTP %d: %s", method, endpoint, resp.StatusCode, strings.TrimSpace(string(data)))
-		}
-		return data, nil
+	headers := make(http.Header)
+	headers.Set("Accept", "application/vnd.github+json")
+	headers.Set("Authorization", "Bearer "+token)
+	headers.Set("User-Agent", "GeoIP/1.0")
+	headers.Set("X-GitHub-Api-Version", "2022-11-28")
+	if payload != nil {
+		headers.Set("Content-Type", "application/json")
 	}
-	return nil, fmt.Errorf("GitHub API %s %s failed after %d attempts: %w", method, endpoint, maxHTTPAttempts, lastErr)
+	const maxAPIResponseBytes = 4 * 1024 * 1024
+	url := "https://api.github.com/" + endpoint
+	data, status, err := requestHTTP(method, url, requestBody, headers, maxAPIResponseBytes, method != http.MethodPost)
+	if err != nil {
+		return nil, fmt.Errorf("GitHub API %s %s failed after %d attempts: %w", method, endpoint, maxHTTPAttempts, err)
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("GitHub API %s %s: HTTP %d: %s", method, endpoint, status, strings.TrimSpace(string(data)))
+	}
+	return data, nil
 }
 
 // --- mmdb 分支读取与数据库文件获取 ---
