@@ -192,6 +192,13 @@ git -C "$G_DIR" config user.name "github-actions[bot]"
 git -C "$G_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git -C "$G_DIR" remote add origin "https://github.com/$G_REPO.git"
 G_OLD_SHA="$(remote_sha "$G_DIR" "$G_AUTH" mmdb)"
+if [[ -n "$G_OLD_SHA" ]]; then
+  git -C "$G_DIR" -c http.extraheader="$G_AUTH" fetch origin refs/heads/mmdb
+  [[ "$(git -C "$G_DIR" rev-parse FETCH_HEAD)" == "$G_OLD_SHA" ]] || {
+    echo "G/mmdb changed while its original SHA was being recorded" >&2
+    exit 1
+  }
+fi
 cp publish/*.mmdb "$G_DIR/"
 git -C "$G_DIR" add -- cn.mmdb asn.mmdb
 git -C "$G_DIR" commit -m "Update MMDB databases"
@@ -203,6 +210,10 @@ git -C "$R_DIR" config user.email "41898282+github-actions[bot]@users.noreply.gi
 R_OLD_SHA="$(remote_sha "$R_DIR" "$R_AUTH" GeoIP)"
 if [[ -n "$R_OLD_SHA" ]]; then
   git -C "$R_DIR" -c http.extraheader="$R_AUTH" fetch origin refs/heads/GeoIP
+  [[ "$(git -C "$R_DIR" rev-parse FETCH_HEAD)" == "$R_OLD_SHA" ]] || {
+    echo "R/GeoIP changed while its original SHA was being recorded" >&2
+    exit 1
+  }
   git -C "$R_DIR" checkout -B GeoIP FETCH_HEAD
 else
   git -C "$R_DIR" checkout --orphan GeoIP
