@@ -2083,10 +2083,17 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
 	url := "https://api.github.com/" + endpoint
 	data, status, err := requestHTTP(method, url, requestBody, headers, maxAPIResponseBytes, method != http.MethodPost)
 	if err != nil {
+		if strings.HasPrefix(err.Error(), "response exceeds ") {
+			return nil, fmt.Errorf("GitHub API %s", err)
+		}
 		return nil, fmt.Errorf("GitHub API %s %s failed after %d attempts: %w", method, endpoint, maxHTTPAttempts, err)
 	}
 	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("GitHub API %s %s: HTTP %d: %s", method, endpoint, status, strings.TrimSpace(string(data)))
+		message := fmt.Sprintf("GitHub API %s %s: HTTP %d: %s", method, endpoint, status, strings.TrimSpace(string(data)))
+		if method != http.MethodPost && retryableHTTPStatus(status) {
+			return nil, fmt.Errorf("GitHub API %s %s failed after %d attempts: %s", method, endpoint, maxHTTPAttempts, message)
+		}
+		return nil, errors.New(message)
 	}
 	return data, nil
 }
