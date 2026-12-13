@@ -2,6 +2,8 @@ package main
 
 import (
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"strings"
@@ -13,6 +15,38 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 	"go4.org/netipx"
 )
+
+func TestRequestHTTPValidatesHTTPSAndResponseSize(t *testing.T) {
+	if _, _, err := requestHTTP(http.MethodGet, "http://example.com", nil, nil, 16, false); err == nil {
+		t.Fatal("insecure URL was accepted")
+	}
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("authorization header was not forwarded")
+		}
+		_, _ = w.Write([]byte("response"))
+	}))
+	defer server.Close()
+
+	previousClient := client
+	client = server.Client()
+	defer func() { client = previousClient }()
+
+	headers := make(http.Header)
+	headers.Set("Authorization", "Bearer test-token")
+	body, status, err := requestHTTP(http.MethodGet, server.URL, nil, headers, 16, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusOK || string(body) != "response" {
+		t.Fatalf("requestHTTP() = (%q, %d), want (%q, %d)", body, status, "response", http.StatusOK)
+	}
+
+	if _, _, err := requestHTTP(http.MethodGet, server.URL, nil, headers, 4, false); err == nil {
+		t.Fatal("oversized response was accepted")
+	}
+}
 
 func TestReadGeoIPConfigRejectsWrongFieldTypes(t *testing.T) {
 	if _, err := parseGeoIPConfig([]byte(`{"input":[{"database":"cn","enabled":"true"}]}`)); err == nil {
@@ -250,10 +284,11 @@ func TestOpenValidatedMMDBRejectsOversizedFile(t *testing.T) {
 }
 
 func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
-	set, err := reservedIPSet()
+	sets, err := loadPrivateIPSets()
 	if err != nil {
 		t.Fatal(err)
 	}
+	set := sets.reserved
 	for _, address := range []string{
 		"192.0.0.9",
 		"192.0.0.10",
@@ -289,10 +324,11 @@ func TestReservedIPSetExcludesGloballyReachableExceptions(t *testing.T) {
 }
 
 func TestWriterPrivateIPSetExcludesAliasedNetworks(t *testing.T) {
-	set, err := writerPrivateIPSet()
+	sets, err := loadPrivateIPSets()
 	if err != nil {
 		t.Fatal(err)
 	}
+	set := sets.writer
 	for _, address := range []string{"2001::1", "2002::1"} {
 		if set.Contains(netip.MustParseAddr(address)) {
 			t.Errorf("IPv4 alias range %s must not be inserted as PRIVATE", address)
