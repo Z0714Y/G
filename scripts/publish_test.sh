@@ -173,10 +173,9 @@ cat > "$mock/gh" <<'MOCK'
 case "$*" in
   *"releases/123"*)
     if [[ "$*" == *"--method DELETE"* ]]; then
+      [[ "$MOCK_MODE" == release-delete-5xx ]] && { echo "HTTP 502" >&2; exit 1; }
       rm -f "$MOCK_RELEASE_FILE"
-      case "$MOCK_MODE" in
-        release-delete-timeout|release-delete-5xx) exit 1 ;;
-      esac
+      [[ "$MOCK_MODE" == release-delete-timeout ]] && exit 1
       exit 0
     fi
     case "$MOCK_MODE" in
