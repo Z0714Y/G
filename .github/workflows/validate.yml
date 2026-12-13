@@ -60,5 +60,5 @@ jobs:
             t.Logf("CN build succeeded: %s SHA-256=%s", result.Path, result.SHA256)
           }
           EOF
-          go test -run '^TestManualCNBuild -v
+          go test -run TestManualCNBuild -v
           rm manual_cn_test.go
