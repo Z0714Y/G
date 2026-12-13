@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: geoip-main-mmdb-release
+  group: ${{ github.event_name == 'pull_request' && format('geoip-pr-{0}', github.event.pull_request.number) || 'geoip-main-mmdb-release' }}
   cancel-in-progress: false
 
 jobs:
