@@ -69,11 +69,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: go run .
 
-      - name: Publish GitHub Release before branches
+      - name: Prepare GitHub Release draft
         if: ${{ success() && env.RELEASE_PUBLISH == 'true' }}
         env:
-          PUBLISH_RELEASE_ONLY: "true"
-          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
+          PREPARE_RELEASE_ONLY: "true"
           CN_REBUILT: ${{ env.CN_REBUILT }}
           ASN_REBUILT: ${{ env.ASN_REBUILT }}
           GH_TOKEN: ${{ github.token }}
@@ -97,7 +96,13 @@ jobs:
           git add -A
           git commit -m "Update MMDB databases"
           git remote add geoip "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push -f geoip HEAD:mmdb
+          NEW_SHA="$(git rev-parse HEAD)"
+          echo "MMDB_NEW_SHA=$NEW_SHA" >> "$GITHUB_ENV"
+          if [ "$MMDB_OLD_EXISTS" = "true" ]; then
+            git push --force-with-lease="refs/heads/mmdb:$MMDB_OLD_SHA" geoip "$NEW_SHA:refs/heads/mmdb"
+          else
+            git push --force-with-lease="refs/heads/mmdb:" geoip "$NEW_SHA:refs/heads/mmdb"
+          fi
 
       - name: Checkout R GeoIP
         if: ${{ success() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
@@ -109,6 +114,26 @@ jobs:
           path: r-repo
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Capture previous R GeoIP SHA
+        if: ${{ success() && env.MMDB_PUBLISH == 'true' }}
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          if SHA="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$AUTH_HEADER" git -C r-repo ls-remote origin refs/heads/GeoIP | awk '{print $1}')"; then
+            if [ -n "$SHA" ]; then
+              echo "R_OLD_EXISTS=true" >> "$GITHUB_ENV"
+              echo "R_OLD_SHA=$SHA" >> "$GITHUB_ENV"
+            else
+              echo "R_OLD_EXISTS=false" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "::error::Unable to read the previous R/GeoIP SHA."
+            exit 1
+          fi
 
       - name: Sync CN and ASN databases to R
         id: sync_r_geoip
@@ -162,6 +187,9 @@ jobs:
             git -C r-repo commit -m "Sync GeoIP databases"
           fi
 
+          R_NEW_SHA="$(git -C r-repo rev-parse HEAD)"
+          echo "R_NEW_SHA=$R_NEW_SHA" >> "$GITHUB_ENV"
+
           for attempt in 1 2 3 4 5; do
             if git_auth -C r-repo push origin HEAD:GeoIP; then
               echo "updated=true" >> "$GITHUB_OUTPUT"
@@ -185,6 +213,51 @@ jobs:
 
           echo "::error::Failed to push R/GeoIP after multiple attempts."
           exit 1
+
+      - name: Publish GitHub Release
+        if: ${{ success() && env.RELEASE_PREPARED == 'true' }}
+        env:
+          PUBLISH_RELEASE_ONLY: "true"
+          GH_TOKEN: ${{ github.token }}
+        run: go run .
+
+      - name: Roll back branches after failed publication
+        if: ${{ failure() && env.RELEASE_PREPARED == 'true' && env.G_RELEASE_PUBLISHED != 'true' }}
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          set -Eeuo pipefail
+
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -C publish remote set-url geoip "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if [ -n "${MMDB_NEW_SHA:-}" ]; then
+            if [ "$MMDB_OLD_EXISTS" = "true" ]; then
+              git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip "$MMDB_OLD_SHA:refs/heads/mmdb"
+            else
+              git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip :refs/heads/mmdb
+            fi
+          fi
+
+          if [ -d r-repo ] && [ -n "${R_NEW_SHA:-}" ]; then
+            R_AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+            git_r() {
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$R_AUTH" git -C r-repo "$@"
+            }
+            if [ "$R_OLD_EXISTS" = "true" ]; then
+              git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin "$R_OLD_SHA:refs/heads/GeoIP"
+            else
+              git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin :refs/heads/GeoIP
+            fi
+          fi
+
+      - name: Remove unpublished GitHub Release draft
+        if: ${{ failure() && env.RELEASE_PREPARED == 'true' && env.G_RELEASE_PUBLISHED != 'true' }}
+        env:
+          CLEANUP_RELEASE_ONLY: "true"
+          GH_TOKEN: ${{ github.token }}
+        run: go run .
 
       - name: Prepare R GeoIP Release Version
         id: r_geoip_release_version
