@@ -120,7 +120,7 @@ gh() {
       [[ -f "$MOCK_LOOKUP_COUNT" ]] && count="$(cat "$MOCK_LOOKUP_COUNT")"
       count=$((count + 1))
       printf '%s' "$count" > "$MOCK_LOOKUP_COUNT"
-      [[ "$count" -lt 2 ]] || printf '123\\n'
+      [[ "$count" -lt 2 ]] || printf '123\n'
       ;;
     create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes","draft":true,"assets":[]}';;
     create:*release\ create*) return 0;;
