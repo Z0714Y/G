@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+G_REPO="$GITHUB_REPOSITORY"
+G_TOKEN="$GITHUB_TOKEN"
+R_REPO="Z0714Y/R"
+R_TOKEN="$TOKEN"
+FORCE_UPDATE="$FORCE_UPDATE"
+SUMMARY_PATH="$GITHUB_STEP_SUMMARY"
+CN_REBUILT="$CN_REBUILT"
+ASN_REBUILT="$ASN_REBUILT"
+test -n "$G_REPO" && test -n "$G_TOKEN" && test -n "$R_TOKEN" && test -n "$SUMMARY_PATH"
+[[ -n "$FORCE_UPDATE" ]] || FORCE_UPDATE=false
+[[ -n "$CN_REBUILT" ]] || CN_REBUILT=false
+[[ -n "$ASN_REBUILT" ]] || ASN_REBUILT=false
+WORK_DIR="$(mktemp -d)"
+G_DIR="$WORK_DIR/g"
+R_DIR="$WORK_DIR/r"
+G_OLD_SHA=""
+R_OLD_SHA=""
+G_NEW_SHA=""
+R_NEW_SHA=""
+G_TAG=""
+R_TAG=""
+G_RELEASE_ID=""
+R_RELEASE_ID=""
+G_PUSHED=false
+R_PUSHED=false
+COMMITTED=false
+G_AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$G_TOKEN" | base64 -w0)"
+R_AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$R_TOKEN" | base64 -w0)"
+
+gh_g() { GH_TOKEN="$G_TOKEN" gh "$@"; }
+gh_r() { GH_TOKEN="$R_TOKEN" gh "$@"; }
+
+remote_sha() {
+  git -C "$1" -c http.extraheader="$2" ls-remote origin "refs/heads/$3" | awk 'NR == 1 { print $1 }'
+}
+
+release_id() {
+  local repo="$1" token="$2" tag="$3"
+  GH_TOKEN="$token" gh api "repos/$repo/releases/tags/$tag" --jq .id
+}
+
+verify_assets() {
+  local repo="$1" token="$2" id="$3" name expected asset_id digest file
+  local metadata
+  metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id")"
+  for name in cn.mmdb asn.mmdb; do
+    expected="sha256:$(sha256sum "publish/$name" | awk '{print $1}')"
+    asset_id="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' <<<"$metadata")"
+    digest="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest // ""' <<<"$metadata")"
+    [[ "$asset_id" =~ ^[0-9]+$ ]] || { echo "Missing Release asset: $repo/$name" >&2; return 1; }
+    if [[ -n "$digest" ]]; then
+      [[ "$digest" == "$expected" ]] || { echo "Release asset digest mismatch: $repo/$name" >&2; return 1; }
+      continue
+    fi
+    file="$WORK_DIR/$repo-$name.verify"
+    GH_TOKEN="$token" gh api "repos/$repo/releases/assets/$asset_id" -H "Accept: application/octet-stream" > "$file"
+    [[ "sha256:$(sha256sum "$file" | awk '{print $1}')" == "$expected" ]] || {
+      echo "Release asset content mismatch: $repo/$name" >&2
+      return 1
+    }
+  done
+}
+
+create_draft() {
+  local repo="$1" token="$2" tag="$3" target="$4" notes="$5" dir="$6" id
+  if GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+    echo "Release tag already exists: $repo/$tag" >&2
+    return 1
+  fi
+  GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" || true
+  id="$(release_id "$repo" "$token" "$tag")"
+  [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
+  GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo"
+  verify_assets "$repo" "$token" "$id"
+  printf '%s' "$id"
+}
+
+publish_draft() {
+  local repo="$1" token="$2" id="$3" tag="$4" state
+  GH_TOKEN="$token" gh api --method PATCH "repos/$repo/releases/$id" -F draft=false >/dev/null || true
+  state="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" --jq '.draft')"
+  [[ "$state" == "false" ]] || { echo "Release was not published: $repo/$tag" >&2; return 1; }
+}
+
+cleanup_release() {
+  local repo="$1" token="$2" tag="$3" id="$4" current
+  [[ -n "$tag" ]] || return 0
+  if [[ -z "$id" ]]; then
+    id="$(release_id "$repo" "$token" "$tag" 2>/dev/null || true)"
+  fi
+  if [[ -n "$id" ]]; then
+    current="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" --jq '.tag_name' 2>/dev/null || true)"
+    if [[ "$current" == "$tag" ]]; then
+      GH_TOKEN="$token" gh api --method DELETE "repos/$repo/releases/$id" >/dev/null 2>&1 || true
+      current="$(release_id "$repo" "$token" "$tag" 2>/dev/null || true)"
+      [[ -z "$current" ]] || { echo "Release cleanup failed: $repo/$tag" >&2; return 1; }
+    fi
+  fi
+  if GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+    GH_TOKEN="$token" gh api --method DELETE "repos/$repo/git/refs/tags/$tag" >/dev/null
+    GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1 && {
+      echo "Release tag cleanup failed: $repo/$tag" >&2
+      return 1
+    }
+  fi
+}
+
+rollback_branch() {
+  local repo="$1" auth="$2" dir="$3" branch="$4" old="$5" new="$6" current current_display
+  [[ -n "$new" ]] || return 0
+  current="$(remote_sha "$dir" "$auth" "$branch")"
+  if [[ "$current" != "$new" ]]; then
+    current_display="$current"
+    [[ -n "$current_display" ]] || current_display=missing
+    echo "Rollback refused: $repo/$branch moved from expected $new to $current_display" >&2
+    return 1
+  fi
+  if [[ -n "$old" ]]; then
+    git -C "$dir" -c http.extraheader="$auth" push --force-with-lease="refs/heads/$branch:$new" origin "$old:refs/heads/$branch"
+  else
+    git -C "$dir" -c http.extraheader="$auth" push --force-with-lease="refs/heads/$branch:$new" origin ":refs/heads/$branch"
+  fi
+}
+
+rollback() {
+  local failed=false
+  echo "::group::GeoIP transaction rollback"
+  cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" || failed=true
+  cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" || failed=true
+  if [[ "$R_PUSHED" == true ]]; then
+    rollback_branch "$R_REPO" "$R_AUTH" "$R_DIR" GeoIP "$R_OLD_SHA" "$R_NEW_SHA" || failed=true
+  fi
+  if [[ "$G_PUSHED" == true ]]; then
+    rollback_branch "$G_REPO" "$G_AUTH" "$G_DIR" mmdb "$G_OLD_SHA" "$G_NEW_SHA" || failed=true
+  fi
+  echo "::endgroup::"
+  if [[ "$failed" == true ]]; then
+    echo "::error::GeoIP rollback was incomplete. Inspect Release tags and branch heads before retrying."
+    return 1
+  fi
+}
+
+finish() {
+  local status=$?
+  if [[ "$COMMITTED" != true && "$status" -ne 0 ]]; then
+    rollback || status=1
+  fi
+  rm -rf "$WORK_DIR"
+  exit "$status"
+}
+trap finish EXIT
+
+for name in cn.mmdb asn.mmdb; do
+  test -s "publish/$name"
+done
+
+VERSION="$(TZ=Asia/Shanghai date +%Y.%m.%d-%H.%M.%S)"
+G_COUNT="$(gh_g api --paginate "repos/$G_REPO/releases" --jq '.[] | select(.prerelease == false) | .tag_name' |
+  awk -F '[-.]' '{
+    n = 0
+    if (NF == 7 && $1 ~ /^[0-9][0-9][0-9][0-9]$/) n = $7
+    else if (NF == 5 && $1 ~ /^[0-9][0-9][0-9][0-9]$/) n = $4
+    else if (NF == 4 && $1 ~ /^[0-9][0-9][0-9][0-9]$/) n = $4
+    if (n > max) max = n
+  } END { print max + 1 }')"
+R_COUNT="$(gh_r api --paginate "repos/$R_REPO/releases" --jq '.[] | select(.tag_name | startswith("GeoIP-")) | .tag_name' |
+  awk -F- '{ n = $NF + 0; if (n > max) max = n } END { print max + 1 }')"
+G_TAG="$VERSION-$G_COUNT"
+R_TAG="GeoIP-$VERSION-$R_COUNT"
+
+mkdir -p "$G_DIR"
+git -C "$G_DIR" init --object-format=sha256
+git -C "$G_DIR" config user.name "github-actions[bot]"
+git -C "$G_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+git -C "$G_DIR" remote add origin "https://github.com/$G_REPO.git"
+G_OLD_SHA="$(remote_sha "$G_DIR" "$G_AUTH" mmdb)"
+cp publish/*.mmdb "$G_DIR/"
+git -C "$G_DIR" add -- cn.mmdb asn.mmdb
+git -C "$G_DIR" commit -m "Update MMDB databases"
+G_NEW_SHA="$(git -C "$G_DIR" rev-parse HEAD)"
+
+git -c http.extraheader="$R_AUTH" clone --no-checkout "https://github.com/$R_REPO.git" "$R_DIR"
+git -C "$R_DIR" config user.name "github-actions[bot]"
+git -C "$R_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+R_OLD_SHA="$(remote_sha "$R_DIR" "$R_AUTH" GeoIP)"
+if [[ -n "$R_OLD_SHA" ]]; then
+  git -C "$R_DIR" -c http.extraheader="$R_AUTH" fetch origin refs/heads/GeoIP
+  git -C "$R_DIR" checkout -B GeoIP FETCH_HEAD
+else
+  git -C "$R_DIR" checkout --orphan GeoIP
+  git -C "$R_DIR" rm -rf --ignore-unmatch .
+fi
+cp publish/*.mmdb "$R_DIR/"
+git -C "$R_DIR" add -- cn.mmdb asn.mmdb
+R_UPDATED=false
+if ! git -C "$R_DIR" diff --cached --quiet || [[ "$FORCE_UPDATE" == true ]]; then
+  if git -C "$R_DIR" diff --cached --quiet; then
+    git -C "$R_DIR" commit --allow-empty -m "Force sync GeoIP databases"
+  else
+    git -C "$R_DIR" commit -m "Sync GeoIP databases"
+  fi
+  R_NEW_SHA="$(git -C "$R_DIR" rev-parse HEAD)"
+  R_UPDATED=true
+fi
+
+NOW="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
+NOTES="Build time: $NOW
+cn.mmdb SHA-256: $(sha256sum publish/cn.mmdb | awk '{print $1}')
+cn.mmdb: $CN_REBUILT
+asn.mmdb SHA-256: $(sha256sum publish/asn.mmdb | awk '{print $1}')
+asn.mmdb: $ASN_REBUILT"
+
+G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" main "$NOTES" publish)"
+git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/mmdb:$G_OLD_SHA" origin HEAD:refs/heads/mmdb
+G_PUSHED=true
+
+if [[ "$R_UPDATED" == true ]]; then
+  git -C "$R_DIR" -c http.extraheader="$R_AUTH" push --force-with-lease="refs/heads/GeoIP:$R_OLD_SHA" origin HEAD:refs/heads/GeoIP
+  R_PUSHED=true
+  R_RELEASE_ID="$(create_draft "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_NEW_SHA" "$NOTES" publish)"
+fi
+
+publish_draft "$G_REPO" "$G_TOKEN" "$G_RELEASE_ID" "$G_TAG"
+if [[ -n "$R_RELEASE_ID" ]]; then
+  publish_draft "$R_REPO" "$R_TOKEN" "$R_RELEASE_ID" "$R_TAG"
+fi
+
+COMMITTED=true
+{
+  echo "## GeoIP publication transaction"
+  echo
+  printf -- '- G mmdb branch: %s -> %s\n' "$G_OLD_SHA" "$G_NEW_SHA"
+  if [[ "$R_UPDATED" == true ]]; then
+    printf -- '- R GeoIP branch: %s -> %s\n' "$R_OLD_SHA" "$R_NEW_SHA"
+    printf -- '- R Release: %s\n' "$R_TAG"
+  else
+    echo "- R GeoIP branch: unchanged"
+    echo "- R Release: unchanged"
+  fi
+  printf -- '- G Release: %s\n' "$G_TAG"
+  echo "- Both branch updates completed before either Release was published."
+} >> "$SUMMARY_PATH"
+
+for file in publish/*.mmdb; do
+  name="$(basename "$file")"
+  curl --fail --silent --show-error "https://purge.jsdelivr.net/gh/$G_REPO@mmdb/$name" ||
+    echo "Warning: jsDelivr purge failed for $name"
+done
