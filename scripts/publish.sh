@@ -108,7 +108,7 @@ create_draft() {
   id="$(release_id "$repo" "$token" "$tag")"
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
   metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id")"
-  jq -e --arg tag "$tag" --arg notes "$notes" '.tag_name == $tag and .name == $tag and (.body | sub("\n+$"; "")) == $notes and .draft == true' <<<"$metadata" >/dev/null || {
+  jq -e --arg tag "$tag" --arg notes "$notes" --arg target "$target" '.tag_name == $tag and .name == $tag and .target_commitish == $target and (.body | sub("\n+$"; "")) == $notes and .draft == true' <<<"$metadata" >/dev/null || {
     echo "Draft Release does not match this publication: $repo/$tag" >&2
     return 1
   }
