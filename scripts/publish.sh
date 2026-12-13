@@ -234,9 +234,9 @@ VERSION="$(TZ=Asia/Shanghai date +%Y.%m.%d-%H.%M.%S)"
 G_COUNT="$(gh_g api --paginate "repos/$G_REPO/releases" --jq '.[] | select(.prerelease == false) | .tag_name' |
   awk -F '[-.]' '{
     n = 0
-    if (NF == 7 && $1 ~ /^[0-9][0-9][0-9][0-9]$/) n = $7
-    else if (NF == 5 && $1 ~ /^[0-9][0-9][0-9][0-9]$/) n = $4
-    else if (NF == 4 && $1 ~ /^[0-9][0-9][0-9][0-9]$/) n = $4
+    if (NF == 7 && $1 ~ /^[0-9][0-9][0-9][0-9]$/ && $7 ~ /^[0-9]+$/) n = $7
+    else if (NF == 5 && $1 ~ /^[0-9][0-9][0-9][0-9]$/ && $4 ~ /^[0-9]+$/) n = $4
+    else if (NF == 4 && $1 ~ /^[0-9][0-9][0-9][0-9]$/ && $4 ~ /^[0-9]+$/) n = $4
     if (n > max) max = n
   } END { print max + 1 }')"
 R_COUNT="$(gh_r api --paginate "repos/$R_REPO/releases" --jq '.[] | select(.tag_name | startswith("GeoIP-")) | .tag_name' |
@@ -293,11 +293,15 @@ if ! git -C "$R_DIR" diff --cached --quiet || [[ "$FORCE_UPDATE" == true ]]; the
 fi
 
 NOW="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
+CN_STATUS="retained from previous mmdb snapshot"
+ASN_STATUS="retained from previous mmdb snapshot"
+[[ "$CN_REBUILT" == true ]] && CN_STATUS="built in this run"
+[[ "$ASN_REBUILT" == true ]] && ASN_STATUS="built in this run"
 NOTES="Build time: $NOW
 cn.mmdb SHA-256: $(sha256sum publish/cn.mmdb | awk '{print $1}')
-cn.mmdb: $CN_REBUILT
+cn.mmdb: $CN_STATUS
 asn.mmdb SHA-256: $(sha256sum publish/asn.mmdb | awk '{print $1}')
-asn.mmdb: $ASN_REBUILT"
+asn.mmdb: $ASN_STATUS"
 
 G_DRAFT_ATTEMPTED=true
 G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" main "$NOTES" publish)"
