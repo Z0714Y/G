@@ -59,12 +59,13 @@ pass "concurrent branch update is preserved and rollback is refused"
 
 # Exercise the rollback coordinator for a successful G push followed by R push failure.
 read -r g_old g_new < <(setup_repo "$tmp/g" "$tmp/g-work")
+git -C "$tmp/g-work" push origin "$g_new:refs/heads/mmdb" >/dev/null 2>&1
 G_DIR="$tmp/g-work" G_OLD_SHA="$g_old" G_NEW_SHA="$g_new"
 G_PUSHED=true G_DRAFT_ATTEMPTED=true G_TAG="g-tag" G_RELEASE_ID=1 G_TARGET_SHA="$g_new"
 R_PUSHED=false R_DRAFT_ATTEMPTED=false
 cleanup_release() { return 0; }
 rollback
-eq "$(git -C "$tmp/g-work" ls-remote origin refs/heads/main | awk '{print $1}')" "$g_old" "G rollback after R push failure"
+eq "$(git -C "$tmp/g-work" ls-remote origin refs/heads/mmdb | awk '{print $1}')" "$g_old" "G rollback after R push failure"
 pass "G branch is restored when the later R push did not complete"
 
 # A publish request can time out after succeeding remotely; inspect remote state before failing.
