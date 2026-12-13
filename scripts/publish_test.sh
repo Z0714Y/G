@@ -204,10 +204,9 @@ case "$*" in
     printf '{"object":{"sha":"%s","type":"commit"}}' "$MOCK_TARGET"
     ;;
   *"git/refs/tags/test-tag"*)
+    [[ "$MOCK_MODE" == tag-delete-5xx ]] && { echo "HTTP 502" >&2; exit 1; }
     rm -f "$MOCK_TAG_FILE"
-    case "$MOCK_MODE" in
-      tag-delete-timeout|tag-delete-5xx) exit 1 ;;
-    esac
+    [[ "$MOCK_MODE" == tag-delete-timeout ]] && exit 1
     exit 0
     ;;
   *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
@@ -265,7 +264,7 @@ run_cleanup tag-delete-timeout success
 pass "Tag DELETE timeout is reconciled by remote 404"
 
 run_cleanup release-delete-5xx failure
-[[ ! -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "Release 5xx must not delete tag if Release remains"
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "Release 5xx must preserve Release and tag"
 pass "Release DELETE 5xx preserves the tag when Release remains"
 
 run_cleanup tag-delete-5xx failure
