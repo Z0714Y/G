@@ -253,7 +253,8 @@ finish() {
   rm -rf "$WORK_DIR"
   exit "$status"
 }
-trap finish EXIT
+main() {
+  trap finish EXIT
 
 for name in cn.mmdb asn.mmdb; do
   test -s "publish/$name"
@@ -381,3 +382,9 @@ for file in publish/*.mmdb; do
   curl --fail --silent --show-error "https://purge.jsdelivr.net/gh/$G_REPO@mmdb/$name" ||
     echo "Warning: jsDelivr purge failed for $name"
 done
+
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
