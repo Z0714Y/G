@@ -169,29 +169,32 @@ pass "nested annotated tags resolve to the final commit"
 MOCK_RELEASE_FILE="$tmp/cleanup-release"
 MOCK_TAG_FILE="$tmp/cleanup-tag"
 MOCK_TARGET=cccccccccccccccccccccccccccccccccccccccc
+MOCK_MODE_FILE="$tmp/cleanup-mode"
 
 gh() {
+  local mode
+  mode="$(cat "$mode_FILE")"
   case "$*" in
     *"releases/123"*)
       if [[ "$*" == *"--method DELETE"* ]]; then
-        [[ "$MOCK_MODE" == release-delete-5xx ]] && { echo "HTTP 502" >&2; return 1; }
+        [[ "$mode" == release-delete-5xx ]] && { echo "HTTP 502" >&2; return 1; }
         rm -f "$MOCK_RELEASE_FILE"
-        [[ "$MOCK_MODE" == release-delete-timeout ]] && return 1
+        [[ "$mode" == release-delete-timeout ]] && return 1
         return 0
       fi
-      case "$MOCK_MODE" in
+      case "$mode" in
         release-403) echo "HTTP 403" >&2; return 1 ;;
         release-5xx) echo "HTTP 502" >&2; return 1 ;;
       esac
       [[ -f "$MOCK_RELEASE_FILE" ]] || { echo "HTTP 404" >&2; return 1; }
-      if [[ "$MOCK_MODE" == mismatch ]]; then
+      if [[ "$mode" == mismatch ]]; then
         printf '{"tag_name":"other","name":"other","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
       else
         printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
       fi
       ;;
     *"git/ref/tags/test-tag"*)
-      case "$MOCK_MODE" in
+      case "$mode" in
         tag-403) echo "HTTP 403" >&2; return 1 ;;
         tag-5xx) echo "HTTP 502" >&2; return 1 ;;
       esac
@@ -199,9 +202,9 @@ gh() {
       printf '{"object":{"sha":"%s","type":"commit"}}' "$MOCK_TARGET"
       ;;
     *"git/refs/tags/test-tag"*)
-      [[ "$MOCK_MODE" == tag-delete-5xx ]] && { echo "HTTP 502" >&2; return 1; }
+      [[ "$mode" == tag-delete-5xx ]] && { echo "HTTP 502" >&2; return 1; }
       rm -f "$MOCK_TAG_FILE"
-      [[ "$MOCK_MODE" == tag-delete-timeout ]] && return 1
+      [[ "$mode" == tag-delete-timeout ]] && return 1
       return 0
       ;;
     *) echo "Unexpected gh call: $*" >&2; return 1 ;;
@@ -210,8 +213,7 @@ gh() {
 
 run_cleanup() {
   local mode="$1" expected="$2"
-  MOCK_MODE="$mode"
-  export MOCK_MODE
+  printf "%s" "$mode" > "$MOCK_MODE_FILE"
   : > "$MOCK_RELEASE_FILE"
   : > "$MOCK_TAG_FILE"
   if [[ "$expected" == success ]]; then
