@@ -95,7 +95,7 @@ verify_assets() {
 }
 
 create_draft() {
-  local repo="$1" token="$2" tag="$3" target="$4" notes="$5" dir="$6" id lookup
+  local repo="$1" token="$2" tag="$3" target="$4" notes="$5" dir="$6" id lookup metadata
   if lookup="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
     echo "Release tag already exists: $repo/$tag" >&2
     return 1
@@ -106,7 +106,8 @@ create_draft() {
   GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" >/dev/null 2>&1 || true
   id="$(release_id "$repo" "$token" "$tag")"
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
-  [[ "$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" --jq '[.tag_name, .name, .body, .draft] | @tsv')" == "$(printf '%s\t%s\t%s\ttrue' "$tag" "$tag" "$notes")" ]] || {
+  metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id")"
+  jq -e --arg tag "$tag" --arg notes "$notes" '.tag_name == $tag and .name == $tag and .body == $notes and .draft == true' <<<"$metadata" >/dev/null || {
     echo "Draft Release does not match this publication: $repo/$tag" >&2
     return 1
   }
