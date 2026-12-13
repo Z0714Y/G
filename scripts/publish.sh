@@ -184,6 +184,7 @@ cleanup_release() {
   fi
 
   if [[ "$tag_exists" == true ]]; then
+    # GitHub has no expected-SHA precondition for deleting a ref; this check narrows, but cannot eliminate, a race.
     GH_TOKEN="$token" gh api --method DELETE "repos/$repo/git/refs/tags/$tag" >/dev/null || return 1
     if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
       echo "Release tag cleanup failed: $repo/$tag" >&2
