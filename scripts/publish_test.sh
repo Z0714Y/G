@@ -173,7 +173,7 @@ MOCK_MODE_FILE="$tmp/cleanup-mode"
 
 gh() {
   local mode
-  mode="$(cat "$mode_FILE")"
+  mode="$(cat "$MOCK_MODE_FILE")"
   case "$*" in
     *"releases/123"*)
       if [[ "$*" == *"--method DELETE"* ]]; then
