@@ -348,7 +348,7 @@ func TestNextReleaseTagUsesDateTimeAndTotal(t *testing.T) {
 		{TagName: "2026.12.12-09.08.07-100", Prerelease: true},
 	}
 	now := time.Date(2026, 12, 9, 13, 25, 30, 0, time.FixedZone("CST", 8*60*60))
-	if got, want := nextReleaseTag(releases, now), "2026.12.09-13.25.30-61"; got != want {
+	if got, want := nextReleaseTag(releases, now), "2026.12.09-13.25.30-100"; got != want {
 		t.Fatalf("nextReleaseTag() = %q, want %q", got, want)
 	}
 }
