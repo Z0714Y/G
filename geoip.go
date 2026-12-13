@@ -1629,7 +1629,7 @@ func publish(result buildResult, forceUpdate bool) error {
 	return nil
 }
 
-// publishReleaseOnly 在 mmdb 分支成功更新后发布同一份完整快照。
+// publishReleaseOnly 创建草稿发行版并上传完整数据库快照。
 func publishReleaseOnly() error {
 	repo := os.Getenv("GITHUB_REPOSITORY")
 	if repo == "" || os.Getenv("GH_TOKEN") == "" {
