@@ -107,7 +107,7 @@ create_draft() {
   id="$(release_id "$repo" "$token" "$tag")"
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
   metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id")"
-  jq -e --arg tag "$tag" --arg notes "$notes" '.tag_name == $tag and .name == $tag and (.body | sub("\\n+$"; "")) == $notes and .draft == true' <<<"$metadata" >/dev/null || {
+  jq -e --arg tag "$tag" --arg notes "$notes" '.tag_name == $tag and .name == $tag and (.body | sub("\n+$"; "")) == $notes and .draft == true' <<<"$metadata" >/dev/null || {
     echo "Draft Release does not match this publication: $repo/$tag" >&2
     return 1
   }
@@ -133,7 +133,7 @@ cleanup_release() {
   if [[ -n "$id" ]]; then
     if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
       current="$(jq -r '.tag_name' <<<"$metadata")"
-      if [[ "$current" != "$tag" || "$(jq -r '.body | sub("\\n+$"; "")' <<<"$metadata")" != "$notes" ]]; then
+      if [[ "$current" != "$tag" || "$(jq -r '.body | sub("\n+$"; "")' <<<"$metadata")" != "$notes" ]]; then
         echo "Refusing to delete a Release that does not match this transaction: $repo/$tag" >&2
         return 1
       fi
