@@ -24,6 +24,9 @@ G_TAG=""
 R_TAG=""
 G_RELEASE_ID=""
 R_RELEASE_ID=""
+NOTES=""
+G_DRAFT_ATTEMPTED=false
+R_DRAFT_ATTEMPTED=false
 G_PUSHED=false
 R_PUSHED=false
 COMMITTED=false
@@ -42,6 +45,17 @@ remote_sha() {
 release_id() {
   local repo="$1" token="$2" tag="$3"
   GH_TOKEN="$token" gh api "repos/$repo/releases/tags/$tag" --jq .id
+}
+
+check_tag_available() {
+  local repo="$1" token="$2" tag="$3" lookup
+  if lookup="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
+    echo "Release tag already exists: $repo/$tag" >&2
+    return 1
+  elif [[ "$lookup" != *"HTTP 404"* ]]; then
+    echo "Unable to check Release tag $repo/$tag: $lookup" >&2
+    return 1
+  fi
 }
 
 verify_assets() {
@@ -159,8 +173,12 @@ rollback_branch() {
 rollback() {
   local failed=false
   echo "::group::GeoIP transaction rollback"
-  cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" "$NOTES" || failed=true
-  cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" "$NOTES" || failed=true
+  if [[ "$R_DRAFT_ATTEMPTED" == true ]]; then
+    cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" "$NOTES" || failed=true
+  fi
+  if [[ "$G_DRAFT_ATTEMPTED" == true ]]; then
+    cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" "$NOTES" || failed=true
+  fi
   if [[ "$R_PUSHED" == true ]]; then
     rollback_branch "$R_REPO" "$R_AUTH" "$R_DIR" GeoIP "$R_OLD_SHA" "$R_NEW_SHA" || failed=true
   fi
@@ -201,6 +219,8 @@ R_COUNT="$(gh_r api --paginate "repos/$R_REPO/releases" --jq '.[] | select(.tag_
   awk -F- '{ n = $NF + 0; if (n > max) max = n } END { print max + 1 }')"
 G_TAG="$VERSION-$G_COUNT"
 R_TAG="GeoIP-$VERSION-$R_COUNT"
+check_tag_available "$G_REPO" "$G_TOKEN" "$G_TAG"
+check_tag_available "$R_REPO" "$R_TOKEN" "$R_TAG"
 
 mkdir -p "$G_DIR"
 git -C "$G_DIR" init --object-format=sha256
@@ -255,6 +275,7 @@ cn.mmdb: $CN_REBUILT
 asn.mmdb SHA-256: $(sha256sum publish/asn.mmdb | awk '{print $1}')
 asn.mmdb: $ASN_REBUILT"
 
+G_DRAFT_ATTEMPTED=true
 G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" main "$NOTES" publish)"
 G_PUSHED=true
 git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/mmdb:$G_OLD_SHA" origin HEAD:refs/heads/mmdb
@@ -270,6 +291,7 @@ if [[ "$R_UPDATED" == true ]]; then
     echo "R/GeoIP push was not confirmed" >&2
     exit 1
   }
+  R_DRAFT_ATTEMPTED=true
   R_RELEASE_ID="$(create_draft "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_NEW_SHA" "$NOTES" publish)"
 fi
 
