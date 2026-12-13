@@ -16,6 +16,7 @@ eq() { [[ "$1" == "$2" ]] || fail "$3: got '$1', want '$2'"; }
 
 setup_repo() {
   local root="$1" dir="$2"
+  mkdir -p "$root"
   git init --bare "$root/remote.git" >/dev/null
   git clone "$root/remote.git" "$dir" >/dev/null 2>&1
   git -C "$dir" config user.name test
