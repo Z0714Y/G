@@ -78,8 +78,8 @@ create_draft() {
   GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" >/dev/null 2>&1 || true
   id="$(release_id "$repo" "$token" "$tag")"
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
-  [[ "$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" --jq '.draft')" == "true" ]] || {
-    echo "Release is not a draft: $repo/$tag" >&2
+  [[ "$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" --jq '[.tag_name, .name, .body, .draft] | @tsv')" == "$(printf '%s\t%s\t%s\ttrue' "$tag" "$tag" "$notes")" ]] || {
+    echo "Draft Release does not match this publication: $repo/$tag" >&2
     return 1
   }
   GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo" >/dev/null
@@ -95,20 +95,32 @@ publish_draft() {
 }
 
 cleanup_release() {
-  local repo="$1" token="$2" tag="$3" id="$4" current
+  local repo="$1" token="$2" tag="$3" id="$4" notes="$5" metadata current owned=false
   [[ -n "$tag" ]] || return 0
   if [[ -z "$id" ]]; then
     id="$(release_id "$repo" "$token" "$tag" 2>/dev/null || true)"
+  else
+    owned=true
   fi
   if [[ -n "$id" ]]; then
-    current="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" --jq '.tag_name' 2>/dev/null || true)"
-    if [[ "$current" == "$tag" ]]; then
+    metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>/dev/null || true)"
+    if [[ -n "$metadata" ]]; then
+      current="$(jq -r '.tag_name' <<<"$metadata")"
+      if [[ "$current" != "$tag" || "$(jq -r '.body' <<<"$metadata")" != "$notes" ]]; then
+        echo "Refusing to delete a Release that does not match this transaction: $repo/$tag" >&2
+        return 1
+      fi
+      owned=true
       GH_TOKEN="$token" gh api --method DELETE "repos/$repo/releases/$id" >/dev/null 2>&1 || true
       current="$(release_id "$repo" "$token" "$tag" 2>/dev/null || true)"
       [[ -z "$current" ]] || { echo "Release cleanup failed: $repo/$tag" >&2; return 1; }
     fi
   fi
   if GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+    [[ "$owned" == true ]] || {
+      echo "Refusing to delete an unverified Release tag: $repo/$tag" >&2
+      return 1
+    }
     GH_TOKEN="$token" gh api --method DELETE "repos/$repo/git/refs/tags/$tag" >/dev/null
     GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1 && {
       echo "Release tag cleanup failed: $repo/$tag" >&2
@@ -116,7 +128,6 @@ cleanup_release() {
     }
   fi
 }
-
 rollback_branch() {
   local repo="$1" auth="$2" dir="$3" branch="$4" old="$5" new="$6" current current_display
   [[ -n "$new" ]] || return 0
@@ -148,8 +159,8 @@ rollback_branch() {
 rollback() {
   local failed=false
   echo "::group::GeoIP transaction rollback"
-  cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" || failed=true
-  cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" || failed=true
+  cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" "$NOTES" || failed=true
+  cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" "$NOTES" || failed=true
   if [[ "$R_PUSHED" == true ]]; then
     rollback_branch "$R_REPO" "$R_AUTH" "$R_DIR" GeoIP "$R_OLD_SHA" "$R_NEW_SHA" || failed=true
   fi
