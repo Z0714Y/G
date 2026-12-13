@@ -1814,6 +1814,18 @@ func downloadGitHubAsset(repo string, assetID int64) ([]byte, error) {
 	return data, nil
 }
 
+// githubTagExists 检查标签是否已存在，避免清理时误删旧标签。
+func githubTagExists(repo, tag string) (bool, error) {
+	_, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/ref/tags/"+url.PathEscape(tag), nil)
+	if err == nil {
+		return true, nil
+	}
+	if strings.Contains(err.Error(), "HTTP 404") {
+		return false, nil
+	}
+	return false, err
+}
+
 // createGitHubRelease 创建草稿发行版，并将标签固定到 main 当前提交。
 func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
 	payload := map[string]any{
@@ -1912,10 +1924,20 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	return nil
 }
 
-// publishGitHubRelease 将完整草稿公开为正式发行版。
+// publishGitHubRelease 将完整草稿公开为正式发行版，并处理响应丢失。
 func publishGitHubRelease(repo string, release githubRelease) error {
 	output, err := githubAPIRequest(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), map[string]any{"draft": false})
-	if err != nil { return err }
+	if err != nil {
+		recovered, lookupErr := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
+		if lookupErr == nil {
+			var current githubRelease
+			if json.Unmarshal(recovered, &current) == nil &&
+				current.ID == release.ID && current.TagName == release.TagName && !current.Draft {
+				return nil
+			}
+		}
+		return errors.Join(err, lookupErr)
+	}
 	var published githubRelease
 	if err := json.Unmarshal(output, &published); err != nil {
 		return fmt.Errorf("decode published Release: %w", err)
@@ -1926,8 +1948,19 @@ func publishGitHubRelease(repo string, release githubRelease) error {
 	return nil
 }
 
-// deleteGitHubRelease 删除失败的草稿及其本次创建的标签。
+// deleteGitHubRelease 仅清理草稿及其本次创建的标签。
 func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
+	output, err := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
+	if err != nil {
+		return fmt.Errorf("check incomplete Release before cleanup: %w", err)
+	}
+	var current githubRelease
+	if err := json.Unmarshal(output, &current); err != nil {
+		return fmt.Errorf("decode incomplete Release before cleanup: %w", err)
+	}
+	if current.ID != release.ID || current.TagName != tag || !current.Draft {
+		return errors.New("refusing to delete a Release that is not the expected draft")
+	}
 	if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil); err != nil {
 		return fmt.Errorf("delete incomplete Release: %w", err)
 	}
@@ -1987,6 +2020,13 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 		} else {
 			notes += "\n" + name + ": retained from previous mmdb snapshot"
 		}
+	}
+	tagExists, err := githubTagExists(repo, tag)
+	if err != nil {
+		return "failed", fmt.Errorf("check Release tag %s: %w", tag, err)
+	}
+	if tagExists {
+		return "failed", fmt.Errorf("Release tag %s already exists without a matching Release", tag)
 	}
 	release, err := createGitHubRelease(repo, tag, notes)
 	if err != nil {
