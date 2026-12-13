@@ -45,6 +45,18 @@ remote_sha() {
   awk 'NR == 1 { print $1 }' <<<"$refs"
 }
 
+verify_branch_head() {
+  local repo="$1" auth="$2" dir="$3" branch="$4" expected="$5" actual
+  actual="$(remote_sha "$dir" "$auth" "$branch")" || {
+    echo "Unable to verify $repo/$branch before completing publication" >&2
+    return 1
+  }
+  [[ "$actual" == "$expected" ]] || {
+    echo "Branch head changed during publication: $repo/$branch (expected $expected, found ${actual:-missing})" >&2
+    return 1
+  }
+}
+
 release_id() {
   local repo="$1" token="$2" tag="$3" response
   if response="$(GH_TOKEN="$token" gh api "repos/$repo/releases/tags/$tag" 2>&1)"; then
@@ -391,9 +403,21 @@ if [[ "$R_UPDATED" == true ]]; then
   R_RELEASE_ID="$(create_draft "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_NEW_SHA" "$NOTES" publish "$R_DRAFT_STATE")"
 fi
 
+# Confirm both branch refs still point to this transaction before making either Release public.
+verify_branch_head "$G_REPO" "$G_AUTH" "$G_DIR" mmdb "$G_NEW_SHA"
+if [[ "$R_UPDATED" == true ]]; then
+  verify_branch_head "$R_REPO" "$R_AUTH" "$R_DIR" GeoIP "$R_NEW_SHA"
+fi
+
 publish_draft "$G_REPO" "$G_TOKEN" "$G_RELEASE_ID" "$G_TAG"
 if [[ -n "$R_RELEASE_ID" ]]; then
   publish_draft "$R_REPO" "$R_TOKEN" "$R_RELEASE_ID" "$R_TAG"
+fi
+
+# Recheck after publication; a concurrent branch move triggers compensating rollback.
+verify_branch_head "$G_REPO" "$G_AUTH" "$G_DIR" mmdb "$G_NEW_SHA"
+if [[ "$R_UPDATED" == true ]]; then
+  verify_branch_head "$R_REPO" "$R_AUTH" "$R_DIR" GeoIP "$R_NEW_SHA"
 fi
 
 COMMITTED=true
