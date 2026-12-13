@@ -224,6 +224,13 @@ run_cleanup() {
   fi
 }
 
+printf '%s' release-403 > "$MOCK_MODE_FILE"
+if response="$(GH_TOKEN=token gh api repos/test/releases/123 2>&1)"; then
+  fail "cleanup mock accepted a Release 403"
+fi
+[[ "$response" == *"HTTP 403"* ]] || fail "cleanup mock did not return HTTP 403: $response"
+pass "cleanup mock returns the configured Release 403"
+
 run_cleanup release-403 failure
 [[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "403 must preserve Release and tag"
 pass "Release 403 fails closed"
