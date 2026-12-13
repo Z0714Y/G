@@ -187,10 +187,9 @@ jobs:
             git -C r-repo commit -m "Sync GeoIP databases"
           fi
 
-          R_NEW_SHA="$(git -C r-repo rev-parse HEAD)"
-          echo "R_NEW_SHA=$R_NEW_SHA" >> "$GITHUB_ENV"
-
           for attempt in 1 2 3 4 5; do
+            R_NEW_SHA="$(git -C r-repo rev-parse HEAD)"
+            echo "R_NEW_SHA=$R_NEW_SHA" >> "$GITHUB_ENV"
             if git_auth -C r-repo push origin HEAD:GeoIP; then
               echo "updated=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -230,13 +229,18 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
           git -C publish remote set-url geoip "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git"
           if [ -n "${MMDB_NEW_SHA:-}" ]; then
-            if [ "$MMDB_OLD_EXISTS" = "true" ]; then
-              git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip "$MMDB_OLD_SHA:refs/heads/mmdb"
-            else
-              git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip :refs/heads/mmdb
+            CURRENT="$(git -C publish ls-remote geoip refs/heads/mmdb | awk '{print $1}')"
+            if [ "$CURRENT" = "$MMDB_NEW_SHA" ]; then
+              if [ "$MMDB_OLD_EXISTS" = "true" ]; then
+                git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip "$MMDB_OLD_SHA:refs/heads/mmdb"
+              else
+                git -C publish push --force-with-lease="refs/heads/mmdb:$MMDB_NEW_SHA" geoip :refs/heads/mmdb
+              fi
+            elif [ "$CURRENT" != "$MMDB_OLD_SHA" ]; then
+              echo "::error::G/mmdb changed unexpectedly; automatic rollback was refused."
+              exit 1
             fi
           fi
 
@@ -245,10 +249,16 @@ jobs:
             git_r() {
               GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$R_AUTH" git -C r-repo "$@"
             }
-            if [ "$R_OLD_EXISTS" = "true" ]; then
-              git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin "$R_OLD_SHA:refs/heads/GeoIP"
-            else
-              git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin :refs/heads/GeoIP
+            CURRENT="$(git_r ls-remote origin refs/heads/GeoIP | awk '{print $1}')"
+            if [ "$CURRENT" = "$R_NEW_SHA" ]; then
+              if [ "$R_OLD_EXISTS" = "true" ]; then
+                git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin "$R_OLD_SHA:refs/heads/GeoIP"
+              else
+                git_r push --force-with-lease="refs/heads/GeoIP:$R_NEW_SHA" origin :refs/heads/GeoIP
+              fi
+            elif [ "$CURRENT" != "$R_OLD_SHA" ]; then
+              echo "::error::R/GeoIP changed unexpectedly; automatic rollback was refused."
+              exit 1
             fi
           fi
 
