@@ -134,9 +134,14 @@ rollback_branch() {
     return 1
   fi
   if [[ -n "$old" ]]; then
-    git -C "$dir" -c http.extraheader="$auth" push --force-with-lease="refs/heads/$branch:$new" origin "$old:refs/heads/$branch"
+    git -C "$dir" -c http.extraheader="$auth" push --force-with-lease="refs/heads/$branch:$new" origin "$old:refs/heads/$branch" || true
   else
-    git -C "$dir" -c http.extraheader="$auth" push --force-with-lease="refs/heads/$branch:$new" origin ":refs/heads/$branch"
+    git -C "$dir" -c http.extraheader="$auth" push --force-with-lease="refs/heads/$branch:$new" origin ":refs/heads/$branch" || true
+  fi
+  current="$(remote_sha "$dir" "$auth" "$branch")" || return 1
+  if [[ "$current" != "$old" ]]; then
+    echo "Rollback verification failed for $repo/$branch" >&2
+    return 1
   fi
 }
 
@@ -242,10 +247,18 @@ asn.mmdb: $ASN_REBUILT"
 G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" main "$NOTES" publish)"
 G_PUSHED=true
 git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/mmdb:$G_OLD_SHA" origin HEAD:refs/heads/mmdb
+[[ "$(remote_sha "$G_DIR" "$G_AUTH" mmdb)" == "$G_NEW_SHA" ]] || {
+  echo "G/mmdb push was not confirmed" >&2
+  exit 1
+}
 
 if [[ "$R_UPDATED" == true ]]; then
   R_PUSHED=true
   git -C "$R_DIR" -c http.extraheader="$R_AUTH" push --force-with-lease="refs/heads/GeoIP:$R_OLD_SHA" origin HEAD:refs/heads/GeoIP
+  [[ "$(remote_sha "$R_DIR" "$R_AUTH" GeoIP)" == "$R_NEW_SHA" ]] || {
+    echo "R/GeoIP push was not confirmed" >&2
+    exit 1
+  }
   R_RELEASE_ID="$(create_draft "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_NEW_SHA" "$NOTES" publish)"
 fi
 
