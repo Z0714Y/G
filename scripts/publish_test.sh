@@ -134,7 +134,7 @@ cat > "$mock/gh" <<'MOCK'
 #!/usr/bin/env bash
 case "$*" in
   *"--method PATCH"*) exit 1 ;;
-  *"--jq .draft"*) printf '%s\\n' "${MOCK_DRAFT_STATE:-false}" ;;
+  *"--jq .draft"*) printf '%s\n' "${MOCK_DRAFT_STATE:-false}" ;;
   *) exit 1 ;;
 esac
 MOCK
