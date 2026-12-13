@@ -115,7 +115,13 @@ gh() {
   case "$MOCK_MODE:$*" in
     preexisting:*git/ref/tags*) printf '{"ref":"refs/tags/test-tag"}';;
     create:*git/ref/tags*) echo "HTTP 404" >&2; return 1;;
-    create:*releases/tags/test-tag*) printf '{"id":123}';;
+    create:*releases?per_page=100*)
+      count=0
+      [[ -f "$MOCK_LOOKUP_COUNT" ]] && count="$(cat "$MOCK_LOOKUP_COUNT")"
+      count=$((count + 1))
+      printf '%s' "$count" > "$MOCK_LOOKUP_COUNT"
+      [[ "$count" -lt 2 ]] || printf '123\\n'
+      ;;
     create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes","draft":true,"assets":[]}';;
     create:*release\ create*) return 0;;
     create:*release\ upload*) return 1;;
@@ -128,6 +134,9 @@ if MOCK_MODE=preexisting create_draft test token test-tag target notes publish "
 fi
 [[ ! -s "$state" ]] || fail "pre-existing tag was recorded as transaction-owned"
 pass "pre-existing tags are not recorded for cleanup"
+
+MOCK_LOOKUP_COUNT="$tmp/release-lookups"
+sleep() { :; }
 
 state="$tmp/created-id"
 if MOCK_MODE=create create_draft test token test-tag target notes publish "$state"; then
