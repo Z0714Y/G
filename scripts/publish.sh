@@ -55,7 +55,7 @@ verify_assets() {
       [[ "$digest" == "$expected" ]] || { echo "Release asset digest mismatch: $repo/$name" >&2; return 1; }
       continue
     fi
-    file="$WORK_DIR/$repo-$name.verify"
+    file="$WORK_DIR/$(basename "$repo")-$name.verify"
     GH_TOKEN="$token" gh api "repos/$repo/releases/assets/$asset_id" -H "Accept: application/octet-stream" > "$file"
     [[ "sha256:$(sha256sum "$file" | awk '{print $1}')" == "$expected" ]] || {
       echo "Release asset content mismatch: $repo/$name" >&2
@@ -70,10 +70,10 @@ create_draft() {
     echo "Release tag already exists: $repo/$tag" >&2
     return 1
   fi
-  GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" || true
+  GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" >/dev/null 2>&1 || true
   id="$(release_id "$repo" "$token" "$tag")"
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
-  GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo"
+  GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo" >/dev/null
   verify_assets "$repo" "$token" "$id"
   printf '%s' "$id"
 }
@@ -112,6 +112,9 @@ rollback_branch() {
   local repo="$1" auth="$2" dir="$3" branch="$4" old="$5" new="$6" current current_display
   [[ -n "$new" ]] || return 0
   current="$(remote_sha "$dir" "$auth" "$branch")"
+  if [[ "$current" == "$old" || ( -z "$current" && -z "$old" ) ]]; then
+    return 0
+  fi
   if [[ "$current" != "$new" ]]; then
     current_display="$current"
     [[ -n "$current_display" ]] || current_display=missing
@@ -214,12 +217,12 @@ asn.mmdb SHA-256: $(sha256sum publish/asn.mmdb | awk '{print $1}')
 asn.mmdb: $ASN_REBUILT"
 
 G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" main "$NOTES" publish)"
-git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/mmdb:$G_OLD_SHA" origin HEAD:refs/heads/mmdb
 G_PUSHED=true
+git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/mmdb:$G_OLD_SHA" origin HEAD:refs/heads/mmdb
 
 if [[ "$R_UPDATED" == true ]]; then
-  git -C "$R_DIR" -c http.extraheader="$R_AUTH" push --force-with-lease="refs/heads/GeoIP:$R_OLD_SHA" origin HEAD:refs/heads/GeoIP
   R_PUSHED=true
+  git -C "$R_DIR" -c http.extraheader="$R_AUTH" push --force-with-lease="refs/heads/GeoIP:$R_OLD_SHA" origin HEAD:refs/heads/GeoIP
   R_RELEASE_ID="$(create_draft "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_NEW_SHA" "$NOTES" publish)"
 fi
 
