@@ -1,4 +1,4 @@
-// geoip.go：构建、校验并发布定制的中国 IP 与 ASN MaxMind 数据库。
+// geoip.go：构建、校验并准备发布定制的中国 IP 与 ASN MaxMind 数据库。
 package main
 
 import (
@@ -70,7 +70,7 @@ func main() {
 	}
 }
 
-// run 负责调度数据库构建、校验和发布。
+// run 负责调度数据库构建、校验和发布准备。
 func run() error {
 	// CN 与 ASN 数据库分别构建和校验，互不依赖。
 	if err := os.MkdirAll("output", 0755); err != nil {
@@ -122,7 +122,7 @@ func run() error {
 		return errors.New("all enabled database builds failed")
 	}
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		if err := publish(result, forceUpdate); err != nil {
+		if err := preparePublication(result, forceUpdate); err != nil {
 			return fmt.Errorf("publication: %w", err)
 		}
 	}
@@ -1435,7 +1435,7 @@ func hasCompleteSnapshot(snapshot map[string][]byte) bool {
 	return len(snapshot["cn.mmdb"]) > 0 && len(snapshot["asn.mmdb"]) > 0
 }
 
-// publish 根据触发方式发布数据库，并更新 mmdb 分支。
+// preparePublication 根据触发方式准备完整数据库快照。
 func readPreviousSnapshot(repo, branchSHA string, branchExists bool) (map[string]string, map[string][]byte) {
 	hashes := make(map[string]string, 2)
 	databases := make(map[string][]byte, 2)
@@ -1553,7 +1553,7 @@ func writePublicationSnapshot(snapshot map[string][]byte, rebuilt map[string]boo
 	return nil
 }
 
-func publish(result buildResult, forceUpdate bool) error {
+func preparePublication(result buildResult, forceUpdate bool) error {
 	repo := os.Getenv("GITHUB_REPOSITORY")
 	if repo == "" || os.Getenv("GH_TOKEN") == "" {
 		return errors.New("GITHUB_REPOSITORY and GH_TOKEN are required")
