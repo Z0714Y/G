@@ -67,9 +67,12 @@ verify_assets() {
 }
 
 create_draft() {
-  local repo="$1" token="$2" tag="$3" target="$4" notes="$5" dir="$6" id
-  if GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+  local repo="$1" token="$2" tag="$3" target="$4" notes="$5" dir="$6" id lookup
+  if lookup="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
     echo "Release tag already exists: $repo/$tag" >&2
+    return 1
+  elif [[ "$lookup" != *"HTTP 404"* ]]; then
+    echo "Unable to check Release tag $repo/$tag: $lookup" >&2
     return 1
   fi
   GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" >/dev/null 2>&1 || true
