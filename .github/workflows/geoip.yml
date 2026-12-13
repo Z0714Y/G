@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: "0 21 * * *"
   workflow_dispatch:
+  pull_request:
 
 permissions:
   contents: write
@@ -13,7 +14,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout GeoIP
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting and shell syntax
+        run: |
+          test -z "$(gofmt -l .)"
+          bash -n scripts/publish.sh
+
+      - name: Run Go tests and static analysis
+        run: |
+          go test ./...
+          go vet ./...
+
   build:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -69,185 +95,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: go run .
 
-      - name: Publish GitHub Release before branches
-        if: ${{ success() && env.RELEASE_PUBLISH == 'true' }}
-        env:
-          PUBLISH_RELEASE_ONLY: "true"
-          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
-          CN_REBUILT: ${{ env.CN_REBUILT }}
-          ASN_REBUILT: ${{ env.ASN_REBUILT }}
-          GH_TOKEN: ${{ github.token }}
-        run: go run .
-
-      - name: Publish mmdb branch
-        id: publish_mmdb_branch
+      - name: Publish databases transaction
         if: ${{ success() && env.MMDB_PUBLISH == 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd publish
-          test -s cn.mmdb
-          test -s asn.mmdb
-          git init --object-format=sha256
-          test "$(git rev-parse --show-object-format)" = "sha256"
-          git config --local user.name "github-actions[bot]"
-          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b mmdb
-          git add -A
-          git commit -m "Update MMDB databases"
-          git remote add geoip "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push -f geoip HEAD:mmdb
-
-      - name: Checkout R GeoIP
-        if: ${{ success() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Z0714Y/R
-          ref: main
-          token: ${{ secrets.TOKEN }}
-          path: r-repo
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Sync CN and ASN databases to R
-        id: sync_r_geoip
-        if: ${{ success() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
-        shell: bash
-        env:
           TOKEN: ${{ secrets.TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -Eeuo pipefail
-
-          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-          git_auth() {
-            GIT_CONFIG_COUNT=1 \
-            GIT_CONFIG_KEY_0=http.extraheader \
-            GIT_CONFIG_VALUE_0="$AUTH_HEADER" \
-            git "$@"
-          }
-
-          # 仅在远端分支确实不存在时创建 orphan 分支；其他查询错误必须终止。
-          if git_auth -C r-repo ls-remote --exit-code --heads origin GeoIP >/dev/null; then
-            git_auth -C r-repo fetch origin refs/heads/GeoIP
-            git -C r-repo checkout -B GeoIP FETCH_HEAD
-          else
-            status=$?
-            if [ "$status" -ne 2 ]; then
-              echo "::error::Unable to check whether R/GeoIP exists (git exit $status)."
-              exit "$status"
-            fi
-            git -C r-repo checkout --orphan GeoIP
-            git -C r-repo rm -rf --ignore-unmatch .
-          fi
-
-          test -s publish/cn.mmdb
-          test -s publish/asn.mmdb
-          cp publish/cn.mmdb r-repo/cn.mmdb
-          cp publish/asn.mmdb r-repo/asn.mmdb
-
-          git -C r-repo config user.name "github-actions[bot]"
-          git -C r-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C r-repo add -- cn.mmdb asn.mmdb
-
-          if git -C r-repo diff --cached --quiet; then
-            if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
-              echo "R/GeoIP databases unchanged, skipping commit."
-              echo "updated=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            git -C r-repo commit --allow-empty -m "Force sync GeoIP databases"
-          else
-            git -C r-repo commit -m "Sync GeoIP databases"
-          fi
-
-          for attempt in 1 2 3 4 5; do
-            if git_auth -C r-repo push origin HEAD:GeoIP; then
-              echo "updated=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "Push to R/GeoIP failed, attempt $attempt."
-            if [ "$attempt" -eq 5 ]; then
-              break
-            fi
-            if ! git_auth -C r-repo fetch origin refs/heads/GeoIP; then
-              echo "::error::Unable to fetch the latest R/GeoIP branch."
-              exit 1
-            fi
-            if ! git -C r-repo rebase FETCH_HEAD; then
-              git -C r-repo rebase --abort || true
-              echo "::error::R/GeoIP has conflicts that cannot be rebased automatically."
-              exit 1
-            fi
-            sleep "$attempt"
-          done
-
-          echo "::error::Failed to push R/GeoIP after multiple attempts."
-          exit 1
-
-      - name: Prepare R GeoIP Release Version
-        id: r_geoip_release_version
-        if: ${{ steps.sync_r_geoip.outputs.updated == 'true' }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.TOKEN }}
-        run: |
-          set -euo pipefail
-          COUNT="$(gh api --paginate repos/Z0714Y/R/releases --jq '.[] | select(.tag_name | startswith("GeoIP-")) | .tag_name' | wc -l)"
-          COUNT=$((COUNT + 1))
-          VERSION="$(TZ=Asia/Shanghai date +%Y.%m.%d-%H.%M.%S)"
-          TAG="GeoIP-${VERSION}-${COUNT}"
-
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "title=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "commit=$(git -C r-repo rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Create R GeoIP Release
-        id: create_r_geoip_release
-        if: ${{ steps.sync_r_geoip.outputs.updated == 'true' }}
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.TOKEN }}
-          TAG: ${{ steps.r_geoip_release_version.outputs.tag }}
-          TITLE: ${{ steps.r_geoip_release_version.outputs.title }}
-          TARGET: ${{ steps.r_geoip_release_version.outputs.commit }}
-        run: |
-          test -s r-repo/cn.mmdb
-          test -s r-repo/asn.mmdb
-          gh release create "$TAG" r-repo/cn.mmdb r-repo/asn.mmdb \
-            --repo Z0714Y/R \
-            --target "$TARGET" \
-            --title "$TITLE" \
-            --notes "本次发布包含更新后的 cn.mmdb 和 asn.mmdb。"
-
-      - name: R GeoIP Release Summary
-        if: ${{ always() && steps.sync_r_geoip.outputs.updated == 'true' }}
-        shell: bash
-        env:
-          RESULT: ${{ steps.create_r_geoip_release.outcome }}
-          TAG: ${{ steps.r_geoip_release_version.outputs.tag }}
-        run: |
-          {
-            echo "## R GeoIP Release"
-            echo
-            printf -- '- 版本：%s\n' "$TAG"
-            printf -- '- 发布结果：%s\n' "$RESULT"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [[ "$RESULT" != "success" ]]; then
-            echo "::error::R GeoIP Release 创建失败，请查看对应步骤日志。"
-            exit 1
-          fi
-
-      - name: Purge jsDelivr cache
-        if: ${{ !cancelled() && steps.publish_mmdb_branch.outcome == 'success' }}
-        run: |
-          for file in publish/*.mmdb; do
-            [ -f "$file" ] || continue
-            name="$(basename "$file")"
-            if ! curl --fail --silent --show-error "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@mmdb/$name"; then
-              echo "Warning: jsDelivr purge failed for $name"
-            fi
-          done
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
+          CN_REBUILT: ${{ env.CN_REBUILT }}
+          ASN_REBUILT: ${{ env.ASN_REBUILT }}
+        run: bash scripts/publish.sh
