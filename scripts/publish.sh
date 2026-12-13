@@ -239,10 +239,8 @@ G_COUNT="$(gh_g api --paginate "repos/$G_REPO/releases" --jq '.[] | select(.prer
     else if (NF == 4 && $1 ~ /^[0-9][0-9][0-9][0-9]$/ && $4 ~ /^[0-9]+$/) n = $4
     if (n > max) max = n
   } END { print max + 1 }')"
-R_COUNT="$(gh_r api --paginate "repos/$R_REPO/releases" --jq '.[] | select(.tag_name | startswith("GeoIP-")) | .tag_name' |
-  awk -F- '{ n = $NF + 0; if (n > max) max = n } END { print max + 1 }')"
 G_TAG="$VERSION-$G_COUNT"
-R_TAG="GeoIP-$VERSION-$R_COUNT"
+R_TAG=""
 check_tag_available "$G_REPO" "$G_TOKEN" "$G_TAG"
 
 mkdir -p "$G_DIR"
@@ -289,6 +287,9 @@ if ! git -C "$R_DIR" diff --cached --quiet || [[ "$FORCE_UPDATE" == true ]]; the
   fi
   R_NEW_SHA="$(git -C "$R_DIR" rev-parse HEAD)"
   R_UPDATED=true
+  R_COUNT="$(gh_r api --paginate "repos/$R_REPO/releases" --jq '.[] | select(.tag_name | startswith("GeoIP-")) | .tag_name' |
+    awk -F- '{ n = $NF + 0; if (n > max) max = n } END { print max + 1 }')"
+  R_TAG="GeoIP-$VERSION-$R_COUNT"
   check_tag_available "$R_REPO" "$R_TOKEN" "$R_TAG"
 fi
 
