@@ -106,7 +106,7 @@ gh() {
     preexisting:*git/ref/tags*) printf '{"ref":"refs/tags/test-tag"}';;
     create:*git/ref/tags*) echo "HTTP 404" >&2; return 1;;
     create:*releases/tags/test-tag*) printf '{"id":123}';;
-    create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"cccccccccccccccccccccccccccccccccccccccc","body":"notes","draft":true,"assets":[]}';;
+    create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes","draft":true,"assets":[]}';;
     create:*release\ create*) return 0;;
     create:*release\ upload*) return 1;;
     *) echo "Unexpected mock command: $*" >&2; return 1;;
