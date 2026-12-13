@@ -1856,7 +1856,9 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	expected := "sha256:" + sha256Bytes(data)
 	uploadURL := strings.Split(release.UploadURL, "{")[0]
 	parsed, err := url.Parse(uploadURL)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	expectedPath := "/repos/" + repo + "/releases/" + strconv.FormatInt(release.ID, 10) + "/assets"
 	if parsed.Scheme != "https" || parsed.Host != "uploads.github.com" || parsed.Path != expectedPath {
 		return errors.New("GitHub returned an unexpected Release upload URL")
@@ -1865,7 +1867,9 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	query.Set("name", name)
 	parsed.RawQuery = query.Encode()
 	req, err := http.NewRequest(http.MethodPost, parsed.String(), bytes.NewReader(data))
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+os.Getenv("GH_TOKEN"))
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -1877,7 +1881,9 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 		return errors.New("unexpected redirect while uploading Release asset")
 	}
 	resp, err := uploadClient.Do(req)
-	if err != nil { return fmt.Errorf("upload %s: %w", name, err) }
+	if err != nil {
+		return fmt.Errorf("upload %s: %w", name, err)
+	}
 	response, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
 	if readErr != nil { return readErr }
@@ -1896,7 +1902,9 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	}
 	if asset.Digest == "" {
 		downloaded, err := downloadGitHubAsset(repo, asset.ID)
-		if err != nil { return fmt.Errorf("verify uploaded %s asset: %w", name, err) }
+		if err != nil {
+			return fmt.Errorf("verify uploaded %s asset: %w", name, err)
+		}
 		if sha256Bytes(downloaded) != sha256Bytes(data) {
 			return fmt.Errorf("uploaded %s asset content mismatch", name)
 		}
