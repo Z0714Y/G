@@ -1898,7 +1898,9 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	}
 	response, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
-	if readErr != nil { return readErr }
+	if readErr != nil {
+		return readErr
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("upload %s: HTTP %d: %s", name, resp.StatusCode, strings.TrimSpace(string(response)))
 	}
