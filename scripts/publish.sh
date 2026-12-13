@@ -133,34 +133,34 @@ publish_draft() {
 tag_target_sha() {
   local repo="$1" token="$2" tag="$3" ref sha type
   ref="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag")" || return 1
-  sha="$(jq -r .object.sha <<<"$ref")"
-  type="$(jq -r .object.type <<<"$ref")"
-  if [[ "$type" == "tag" ]]; then
+  sha="$(jq -er '.object.sha' <<<"$ref")" || return 1
+  type="$(jq -er '.object.type' <<<"$ref")" || return 1
+  while [[ "$type" == "tag" ]]; do
+    [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] || return 1
     ref="$(GH_TOKEN="$token" gh api "repos/$repo/git/tags/$sha")" || return 1
-    sha="$(jq -r .object.sha <<<"$ref")"
-  fi
-  [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] || return 1
+    sha="$(jq -er '.object.sha' <<<"$ref")" || return 1
+    type="$(jq -er '.object.type' <<<"$ref")" || return 1
+  done
+  [[ "$type" == "commit" && "$sha" =~ ^[0-9a-f]{40,64}$ ]] || return 1
   printf "%s" "$sha"
 }
 
 cleanup_release() {
   local repo="$1" token="$2" tag="$3" id="$4" notes="$5" target="$6"
-  local metadata response current actual_target tag_exists=false
+  local metadata response actual_target tag_exists=false
 
   [[ -n "$tag" && -n "$id" ]] || return 0
 
-  if [[ -n "$id" ]]; then
-    if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
-      jq -e --arg tag "$tag" --arg notes "$notes" --arg target "$target" \
-        '.tag_name == $tag and .target_commitish == $target and (.body | sub("\n+$"; "")) == $notes' \
-        <<<"$metadata" >/dev/null || {
-          echo "Refusing to delete a Release that does not match this transaction: $repo/$tag" >&2
-          return 1
-        }
-    elif [[ "$metadata" != *"HTTP 404"* ]]; then
-      echo "Unable to inspect Release before cleanup: $repo/$tag: $metadata" >&2
-      return 1
-    fi
+  if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
+    jq -e --arg tag "$tag" --arg notes "$notes" --arg target "$target" \
+      '.tag_name == $tag and .name == $tag and .target_commitish == $target and (.body | sub("\\n+$"; "")) == $notes' \
+      <<<"$metadata" >/dev/null || {
+        echo "Refusing to delete a Release that does not match this transaction: $repo/$tag" >&2
+        return 1
+      }
+  elif [[ "$metadata" != *"HTTP 404"* ]]; then
+    echo "Unable to inspect Release before cleanup: $repo/$tag: $metadata" >&2
+    return 1
   fi
 
   if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
@@ -178,17 +178,47 @@ cleanup_release() {
     return 1
   fi
 
-  if [[ -n "$id" ]]; then
-    if GH_TOKEN="$token" gh api "repos/$repo/releases/$id" >/dev/null 2>&1; then
-      GH_TOKEN="$token" gh api --method DELETE "repos/$repo/releases/$id" >/dev/null || return 1
-      current="$(release_id "$repo" "$token" "$tag")" || return 1
-      [[ -z "$current" ]] || { echo "Release cleanup failed: $repo/$tag" >&2; return 1; }
+  if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
+    GH_TOKEN="$token" gh api --method DELETE "repos/$repo/releases/$id" >/dev/null || {
+      if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
+        echo "Release deletion was not confirmed: $repo/$tag" >&2
+        return 1
+      elif [[ "$metadata" != *"HTTP 404"* ]]; then
+        echo "Unable to verify Release deletion: $repo/$tag: $metadata" >&2
+        return 1
+      fi
+    }
+    if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
+      echo "Release cleanup failed: $repo/$tag" >&2
+      return 1
+    elif [[ "$metadata" != *"HTTP 404"* ]]; then
+      echo "Unable to verify Release cleanup: $repo/$tag: $metadata" >&2
+      return 1
     fi
+  elif [[ "$metadata" != *"HTTP 404"* ]]; then
+    echo "Unable to inspect Release before cleanup: $repo/$tag: $metadata" >&2
+    return 1
   fi
 
   if [[ "$tag_exists" == true ]]; then
     # GitHub has no expected-SHA precondition for deleting a ref; this check narrows, but cannot eliminate, a race.
-    GH_TOKEN="$token" gh api --method DELETE "repos/$repo/git/refs/tags/$tag" >/dev/null || return 1
+    actual_target="$(tag_target_sha "$repo" "$token" "$tag")" || {
+      echo "Unable to recheck Release tag target: $repo/$tag" >&2
+      return 1
+    }
+    [[ "$actual_target" == "$target" ]] || {
+      echo "Refusing to delete a tag that no longer targets this transaction: $repo/$tag" >&2
+      return 1
+    }
+    GH_TOKEN="$token" gh api --method DELETE "repos/$repo/git/refs/tags/$tag" >/dev/null || {
+      if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
+        echo "Release tag deletion was not confirmed: $repo/$tag" >&2
+        return 1
+      elif [[ "$response" != *"HTTP 404"* ]]; then
+        echo "Unable to verify Release tag deletion: $repo/$tag: $response" >&2
+        return 1
+      fi
+    }
     if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
       echo "Release tag cleanup failed: $repo/$tag" >&2
       return 1
