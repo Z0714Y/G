@@ -281,6 +281,26 @@ func cnBuild(config geoIPConfig) databaseResult {
 			hasCSV = false
 		}
 	}
+	bld, err := collectCNPrefixes(paths, hasCSV, texts, cnDB)
+	if err != nil {
+		return fail(err)
+	}
+	out := filepath.Join(output.OutputDir, output.OutputName)
+	if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil {
+		return fail(fmt.Errorf("CN conversion: %w", err))
+	}
+	if err := validateCNDatabase(out, hasPriv); err != nil {
+		return fail(fmt.Errorf("cn.mmdb validation: %w", err))
+	}
+	hash, err := sha256File(out)
+	if err != nil {
+		return fail(err)
+	}
+	return databaseResult{Success: true, Path: out, SHA256: hash}
+}
+
+// collectCNPrefixes 获取并合并 CSV 与文本源中的中国 IP 网段。
+func collectCNPrefixes(paths [3]string, hasCSV bool, texts []geoIPInput, cnDB string) (*netipx.IPSetBuilder, error) {
 	bld, textBuilder := new(netipx.IPSetBuilder), new(netipx.IPSetBuilder)
 	sourceCount4, sourceCount6 := 0, 0
 	if hasCSV {
@@ -327,34 +347,23 @@ func cnBuild(config geoIPConfig) databaseResult {
 		}
 	}
 	if sourceCount4 < minCNSourceCount || sourceCount6 < minCNSourceCount {
-		return fail(fmt.Errorf("insufficient CN source coverage: IPv4 sources=%d, IPv6 sources=%d, minimum=%d", sourceCount4, sourceCount6, minCNSourceCount))
+		return nil, fmt.Errorf("insufficient CN source coverage: IPv4 sources=%d, IPv6 sources=%d, minimum=%d", sourceCount4, sourceCount6, minCNSourceCount)
 	}
 	textSet, err := textBuilder.IPSet()
 	if err != nil {
-		return fail(fmt.Errorf("CN text source set: %w", err))
+		return nil, fmt.Errorf("CN text source set: %w", err)
 	}
 	before := len(textSet.Prefixes())
 	textSet, err = filterNonChinaPrefixes(textSet, cnDB)
 	if err != nil {
-		return fail(fmt.Errorf("CN text source cross-check: %w", err))
+		return nil, fmt.Errorf("CN text source cross-check: %w", err)
 	}
 	fmt.Printf("CN text source cross-check: prefixes=%d, retained=%d\n", before, len(textSet.Prefixes()))
 	bld.AddSet(textSet)
 	if err := processCNPrefixes(bld); err != nil {
-		return fail(fmt.Errorf("CN range processing: %w", err))
+		return nil, fmt.Errorf("CN range processing: %w", err)
 	}
-	out := filepath.Join(output.OutputDir, output.OutputName)
-	if err := buildCNDatabase(cnDB, out, bld, hasPriv); err != nil {
-		return fail(fmt.Errorf("CN conversion: %w", err))
-	}
-	if err := validateCNDatabase(out, hasPriv); err != nil {
-		return fail(fmt.Errorf("cn.mmdb validation: %w", err))
-	}
-	hash, err := sha256File(out)
-	if err != nil {
-		return fail(err)
-	}
-	return databaseResult{Success: true, Path: out, SHA256: hash}
+	return bld, nil
 }
 
 type databaseOutput struct {
@@ -1169,7 +1178,12 @@ func validateStagedFile(path string, prepare func(string) error) error {
 }
 
 func fetchSource(uri, token string, maxBytes int64) ([]byte, error) {
-	body, status, err := fetchHTTP(uri, token, maxBytes)
+	headers := make(http.Header)
+	headers.Set("User-Agent", "GeoIP/1.0")
+	if token != "" {
+		headers.Set("Authorization", "Bearer "+token)
+	}
+	body, status, err := requestHTTP(http.MethodGet, uri, nil, headers, maxBytes, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1184,23 +1198,6 @@ func fetchSource(uri, token string, maxBytes int64) ([]byte, error) {
 		return nil, errors.New("HTML response")
 	}
 	return body, nil
-}
-
-// fetchHTTP 统一处理 HTTPS GET、鉴权、响应大小限制和临时错误重试。
-func fetchHTTP(uri, token string, maxBytes int64) ([]byte, int, error) {
-	headers := make(http.Header)
-	headers.Set("User-Agent", "GeoIP/1.0")
-	if token != "" {
-		headers.Set("Authorization", "Bearer "+token)
-	}
-	body, status, err := requestHTTP(http.MethodGet, uri, nil, headers, maxBytes, true)
-	if err != nil {
-		return nil, 0, err
-	}
-	if retryableHTTPStatus(status) {
-		return nil, 0, fmt.Errorf("HTTP %d", status)
-	}
-	return body, status, nil
 }
 
 // requestHTTP 统一处理 HTTPS 请求、鉴权重定向、响应大小限制和可重试错误。
@@ -2123,12 +2120,20 @@ func branchSHA(repo string) (string, bool, error) {
 
 func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
 	sourceURL := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
-	data, status, err := fetchHTTP(sourceURL, os.Getenv("GH_TOKEN"), maxDatabaseBytes)
+	headers := make(http.Header)
+	headers.Set("User-Agent", "GeoIP/1.0")
+	if token := os.Getenv("GH_TOKEN"); token != "" {
+		headers.Set("Authorization", "Bearer "+token)
+	}
+	data, status, err := requestHTTP(http.MethodGet, sourceURL, nil, headers, maxDatabaseBytes, true)
 	if err != nil {
 		return nil, false, err
 	}
 	if status == http.StatusNotFound {
 		return nil, false, nil
+	}
+	if retryableHTTPStatus(status) {
+		return nil, false, fmt.Errorf("HTTP %d", status)
 	}
 	if status != http.StatusOK {
 		return nil, false, fmt.Errorf("fetch current %s: HTTP %d", name, status)
