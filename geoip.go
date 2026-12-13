@@ -1735,7 +1735,7 @@ func nextReleaseTag(releases []githubRelease, now time.Time) string {
 	date := now.Format("2006.01.02")
 	total := 0
 	for _, release := range releases {
-		if release.Draft || release.Prerelease {
+		if release.Prerelease {
 			continue
 		}
 		_, tagTotal, _, ok := releaseTagNumbers(release.TagName)
@@ -1814,13 +1814,25 @@ func downloadGitHubAsset(repo string, assetID int64) ([]byte, error) {
 	return data, nil
 }
 
-// createGitHubRelease 创建正式发行版，并将标签固定到 main 当前提交。
+// githubTagExists 检查标签是否已存在，避免清理时误删旧标签。
+func githubTagExists(repo, tag string) (bool, error) {
+	_, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/ref/tags/"+url.PathEscape(tag), nil)
+	if err == nil {
+		return true, nil
+	}
+	if strings.Contains(err.Error(), "HTTP 404") {
+		return false, nil
+	}
+	return false, err
+}
+
+// createGitHubRelease 创建草稿发行版，并将标签固定到 main 当前提交。
 func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
 	payload := map[string]any{
 		"tag_name": tag, "name": tag,
 		"body":             notes,
 		"target_commitish": "main",
-		"draft":            false,
+		"draft":            true,
 		"prerelease":       false,
 	}
 	output, err := githubAPIRequest(http.MethodPost, "repos/"+repo+"/releases", payload)
@@ -1833,7 +1845,7 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
 		if decodeErr := json.Unmarshal(recovered, &existing); decodeErr != nil {
 			return githubRelease{}, decodeErr
 		}
-		if existing.TagName != tag || existing.Name != tag || existing.Body != notes || existing.Draft || existing.Prerelease {
+		if existing.TagName != tag || existing.Name != tag || existing.Body != notes || !existing.Draft || existing.Prerelease {
 			return githubRelease{}, fmt.Errorf("Release tag %s exists but does not match this publication", tag)
 		}
 		output = recovered
@@ -1842,7 +1854,7 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
 	if err := json.Unmarshal(output, &release); err != nil {
 		return githubRelease{}, err
 	}
-	if release.TagName != tag || release.Name != tag || release.Body != notes || release.Draft || release.Prerelease {
+	if release.TagName != tag || release.Name != tag || release.Body != notes || !release.Draft || release.Prerelease {
 		return githubRelease{}, errors.New("GitHub returned a Release that does not match this publication")
 	}
 	if release.ID == 0 || release.UploadURL == "" {
@@ -1851,34 +1863,9 @@ func createGitHubRelease(repo, tag, notes string) (githubRelease, error) {
 	return release, nil
 }
 
-// uploadReleaseAsset 上传附件；新发行版不允许存在重复文件。
-func uploadReleaseAsset(release githubRelease, repo, name string, data []byte) error {
-	expected := sha256Bytes(data)
-	for _, asset := range release.Assets {
-		if asset.Name != name {
-			continue
-		}
-		if asset.Digest != "" {
-			if asset.Digest == "sha256:"+expected {
-				return nil
-			}
-			return fmt.Errorf("Release already contains an unexpected %s asset", name)
-		}
-		downloaded, err := downloadGitHubAsset(repo, asset.ID)
-		if err != nil {
-			return fmt.Errorf("verify existing Release asset %s: %w", name, err)
-		}
-		if sha256Bytes(downloaded) == expected {
-			return nil
-		}
-		return fmt.Errorf("Release already contains an unexpected %s asset", name)
-	}
-	return uploadReleaseAssetData(release, repo, name, data)
-}
-
-// uploadReleaseAssetData 上传单个附件并校验内容哈希。
+// uploadReleaseAssetData 上传附件并验证 GitHub 返回的 SHA-256。
 func uploadReleaseAssetData(release githubRelease, repo, name string, data []byte) error {
-	expectedDigest := "sha256:" + sha256Bytes(data)
+	expected := "sha256:" + sha256Bytes(data)
 	uploadURL := strings.Split(release.UploadURL, "{")[0]
 	parsed, err := url.Parse(uploadURL)
 	if err != nil {
@@ -1891,7 +1878,6 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	query := parsed.Query()
 	query.Set("name", name)
 	parsed.RawQuery = query.Encode()
-
 	req, err := http.NewRequest(http.MethodPost, parsed.String(), bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -1901,7 +1887,6 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("User-Agent", "GeoIP/1.0")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-
 	uploadClient := *client
 	uploadClient.Timeout = largeDownloadTimeout
 	uploadClient.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -1909,27 +1894,6 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	}
 	resp, err := uploadClient.Do(req)
 	if err != nil {
-		recovered, lookupErr := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
-		if lookupErr == nil {
-			var latest githubRelease
-			if json.Unmarshal(recovered, &latest) == nil {
-				for _, existing := range latest.Assets {
-					if existing.Name != name || existing.ID <= 0 {
-						continue
-					}
-					if existing.Digest == expectedDigest {
-						return nil
-					}
-					downloaded, downloadErr := downloadGitHubAsset(repo, existing.ID)
-					if downloadErr == nil && sha256Bytes(downloaded) == sha256Bytes(data) {
-						return nil
-					}
-					if _, deleteErr := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, existing.ID), nil); deleteErr != nil {
-						return fmt.Errorf("upload %s outcome is uncertain and cleanup failed: %w", name, deleteErr)
-					}
-				}
-			}
-		}
 		return fmt.Errorf("upload %s: %w", name, err)
 	}
 	response, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -1947,40 +1911,66 @@ func uploadReleaseAssetData(release githubRelease, repo, name string, data []byt
 	if asset.Name != name || asset.ID <= 0 {
 		return fmt.Errorf("uploaded %s asset identity is invalid", name)
 	}
-	verifyErr := error(nil)
-	if asset.Digest != "" {
-		if asset.Digest != expectedDigest {
-			verifyErr = errors.New("digest mismatch")
-		}
-	} else {
+	if asset.Digest != "" && asset.Digest != expected {
+		return fmt.Errorf("uploaded %s asset digest mismatch", name)
+	}
+	if asset.Digest == "" {
 		downloaded, err := downloadGitHubAsset(repo, asset.ID)
 		if err != nil {
-			verifyErr = err
-		} else if sha256Bytes(downloaded) != sha256Bytes(data) {
-			verifyErr = errors.New("downloaded content mismatch")
+			return fmt.Errorf("verify uploaded %s asset: %w", name, err)
 		}
-	}
-	if verifyErr != nil {
-		if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/assets/%d", repo, asset.ID), nil); err != nil {
-			return fmt.Errorf("verify uploaded %s asset: %v; cleanup failed: %w", name, verifyErr, err)
+		if sha256Bytes(downloaded) != sha256Bytes(data) {
+			return fmt.Errorf("uploaded %s asset content mismatch", name)
 		}
-		return fmt.Errorf("verify uploaded %s asset: %w", name, verifyErr)
 	}
 	return nil
 }
 
-// deleteGitHubRelease 清理上传失败的发行版及其标签。
+// publishGitHubRelease 将完整草稿公开为正式发行版，并处理响应丢失。
+func publishGitHubRelease(repo string, release githubRelease) error {
+	output, err := githubAPIRequest(http.MethodPatch, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), map[string]any{"draft": false})
+	if err != nil {
+		recovered, lookupErr := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
+		if lookupErr == nil {
+			var current githubRelease
+			if json.Unmarshal(recovered, &current) == nil &&
+				current.ID == release.ID && current.TagName == release.TagName && !current.Draft {
+				return nil
+			}
+		}
+		return errors.Join(err, lookupErr)
+	}
+	var published githubRelease
+	if err := json.Unmarshal(output, &published); err != nil {
+		return fmt.Errorf("decode published Release: %w", err)
+	}
+	if published.ID != release.ID || published.TagName != release.TagName || published.Draft {
+		return errors.New("GitHub did not publish the expected Release")
+	}
+	return nil
+}
+
+// deleteGitHubRelease 删除失败的草稿及其新建标签。
 func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
-	_, releaseErr := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
+	output, err := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil)
+	if err != nil {
+		return fmt.Errorf("check incomplete Release before cleanup: %w", err)
+	}
+	var current githubRelease
+	if err := json.Unmarshal(output, &current); err != nil {
+		return fmt.Errorf("decode incomplete Release before cleanup: %w", err)
+	}
+	if current.ID != release.ID || current.TagName != tag || !current.Draft {
+		return errors.New("refusing to delete a Release that is not the expected draft")
+	}
+	if _, err := githubAPIRequest(http.MethodDelete, fmt.Sprintf("repos/%s/releases/%d", repo, release.ID), nil); err != nil {
+		return fmt.Errorf("delete incomplete Release: %w", err)
+	}
 	endpoint := "repos/" + repo + "/git/refs/tags/" + url.PathEscape(tag)
-	_, tagErr := githubAPIRequest(http.MethodDelete, endpoint, nil)
-	if releaseErr != nil {
-		releaseErr = fmt.Errorf("delete incomplete Release: %w", releaseErr)
+	if _, err := githubAPIRequest(http.MethodDelete, endpoint, nil); err != nil {
+		return fmt.Errorf("delete incomplete Release tag: %w", err)
 	}
-	if tagErr != nil {
-		tagErr = fmt.Errorf("delete incomplete Release tag: %w", tagErr)
-	}
-	return errors.Join(releaseErr, tagErr)
+	return nil
 }
 
 // publishRelease 发布包含 CN 与 ASN 的完整数据库快照。
@@ -2033,17 +2023,30 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 			notes += "\n" + name + ": retained from previous mmdb snapshot"
 		}
 	}
+	tagExists, err := githubTagExists(repo, tag)
+	if err != nil {
+		return "failed", fmt.Errorf("check Release tag %s: %w", tag, err)
+	}
+	if tagExists {
+		return "failed", fmt.Errorf("Release tag %s already exists without a matching Release", tag)
+	}
 	release, err := createGitHubRelease(repo, tag, notes)
 	if err != nil {
 		return "failed", fmt.Errorf("create Release %s: %w", tag, err)
 	}
 	for _, name := range []string{"cn.mmdb", "asn.mmdb"} {
-		if err := uploadReleaseAsset(release, repo, name, databases[name]); err != nil {
+		if err := uploadReleaseAssetData(release, repo, name, databases[name]); err != nil {
 			if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
 				return "failed: cleanup incomplete", fmt.Errorf("upload %s: %v; cleanup: %w", name, err, cleanupErr)
 			}
 			return "failed", fmt.Errorf("upload %s to Release %s: %w", name, tag, err)
 		}
+	}
+	if err := publishGitHubRelease(repo, release); err != nil {
+		if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
+			return "failed: cleanup incomplete", fmt.Errorf("publish Release %s: %v; cleanup: %w", tag, err, cleanupErr)
+		}
+		return "failed", fmt.Errorf("publish Release %s: %w", tag, err)
 	}
 	return "published: " + tag, nil
 }
