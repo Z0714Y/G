@@ -445,7 +445,7 @@ COMMITTED=true
 
 for file in publish/*.mmdb; do
   name="$(basename "$file")"
-  curl --fail --silent --show-error "https://purge.jsdelivr.net/gh/$G_REPO@mmdb/$name" ||
+  curl --fail --silent --show-error "https://purge.jsdelivr.net/gh/$R_REPO@GeoIP/$name" ||
     echo "Warning: jsDelivr purge failed for $name"
 done
 
