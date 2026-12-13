@@ -213,6 +213,7 @@ case "$*" in
 esac
 MOCK
 chmod +x "$mock/gh"
+export PATH="$mock:$PATH"
 
 MOCK_RELEASE_FILE="$tmp/cleanup-release"
 MOCK_TAG_FILE="$tmp/cleanup-tag"
@@ -226,7 +227,7 @@ run_cleanup() {
   : > "$MOCK_RELEASE_FILE"
   : > "$MOCK_TAG_FILE"
   if [[ "$expected" == success ]]; then
-    PATH="$mock:$PATH" cleanup_release test token test-tag 123 notes "$MOCK_TARGET" ||
+    cleanup_release test token test-tag 123 notes "$MOCK_TARGET" ||
       fail "cleanup unexpectedly failed in $mode"
   else
     if PATH="$mock:$PATH" cleanup_release test token test-tag 123 notes "$MOCK_TARGET"; then
