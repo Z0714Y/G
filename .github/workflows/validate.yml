@@ -3,6 +3,8 @@ name: validate.yml
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [refactor/geoip-draft-release-first-2026-12-13]
 
 permissions:
   contents: read
