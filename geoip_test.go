@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +9,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
@@ -339,41 +339,6 @@ func TestWriterPrivateIPSetExcludesAliasedNetworks(t *testing.T) {
 	}
 }
 
-func TestNextReleaseTagUsesDateTimeAndTotal(t *testing.T) {
-	releases := []githubRelease{
-		{TagName: "2026.12.08.58.1"},
-		{TagName: "2026.12.09.59.1"},
-		{TagName: "2026.12.10-09.08.07-60"},
-		{TagName: "2026.12.11-09.08.07-99", Draft: true},
-		{TagName: "2026.12.12-09.08.07-100", Prerelease: true},
-	}
-	now := time.Date(2026, 12, 9, 13, 25, 30, 0, time.FixedZone("CST", 8*60*60))
-	if got, want := nextReleaseTag(releases, now), "2026.12.09-13.25.30-100"; got != want {
-		t.Fatalf("nextReleaseTag() = %q, want %q", got, want)
-	}
-}
-
-func TestReleaseTagNumbersSupportsOldAndNewFormats(t *testing.T) {
-	tests := []struct {
-		tag   string
-		date  string
-		total int
-		valid bool
-	}{
-		{"2026.12.09-13.25.30-60", "2026.12.09", 60, true},
-		{"2026.12.09.59.1", "2026.12.09", 59, true},
-		{"2026.12.08.58", "2026.12.08", 58, true},
-		{"invalid-tag", "", 0, false},
-	}
-	for _, test := range tests {
-		date, total, _, valid := releaseTagNumbers(test.tag)
-		if date != test.date || total != test.total || valid != test.valid {
-			t.Errorf("releaseTagNumbers(%q) = (%q, %d, %t), want (%q, %d, %t)",
-				test.tag, date, total, valid, test.date, test.total, test.valid)
-		}
-	}
-}
-
 func TestHasCompleteSnapshot(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -653,5 +618,57 @@ func TestFilterNonChinaPrefixes(t *testing.T) {
 	}
 	if !filtered.Contains(netip.MustParseAddr("2.0.1.1")) {
 		t.Fatal("unclassified part of a partially overlapping range was removed")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestReadPreviousSnapshot(t *testing.T) {
+	tests := []struct {
+		name         string
+		branchExists bool
+		status       int
+		wantErr      bool
+		wantCalls    int
+	}{
+		{"missing branch", false, 0, false, 0},
+		{"missing historical files", true, http.StatusNotFound, false, 2},
+		{"historical source unavailable", true, http.StatusServiceUnavailable, true, maxHTTPAttempts},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			previousClient := client
+			client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				calls++
+				header := make(http.Header)
+				if test.status == http.StatusServiceUnavailable {
+					header.Set("Retry-After", "0")
+				}
+				return &http.Response{
+					StatusCode: test.status,
+					Header:     header,
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    request,
+				}, nil
+			})}
+			defer func() { client = previousClient }()
+
+			hashes, databases, err := readPreviousSnapshot("owner/repo", "commit-sha", test.branchExists)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("readPreviousSnapshot() error = %v, wantErr %t", err, test.wantErr)
+			}
+			if calls != test.wantCalls {
+				t.Fatalf("HTTP calls = %d, want %d", calls, test.wantCalls)
+			}
+			if err == nil && (len(hashes) != 0 || len(databases) != 0) {
+				t.Fatalf("missing snapshot returned data: hashes=%v databases=%v", hashes, databases)
+			}
+		})
 	}
 }
