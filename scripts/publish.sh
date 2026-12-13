@@ -58,15 +58,22 @@ verify_branch_head() {
 }
 
 release_id() {
-  local repo="$1" token="$2" tag="$3" response
-  if response="$(GH_TOKEN="$token" gh api "repos/$repo/releases/tags/$tag" 2>&1)"; then
-    jq -r .id <<<"$response"
-  elif [[ "$response" == *"HTTP 404"* ]]; then
-    return 0
-  else
-    echo "Unable to inspect Release $repo/$tag: $response" >&2
-    return 1
-  fi
+  local repo="$1" token="$2" tag="$3" response id attempt
+  for attempt in 1 2 3 4 5; do
+    if response="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .id" 2>&1)"; then
+      id="$(awk 'NF { id = $0 } END { print id }' <<<"$response")"
+      if [[ "$id" =~ ^[0-9]+$ ]]; then
+        printf '%s' "$id"
+        return 0
+      fi
+    else
+      echo "Unable to list Releases for $repo: $response" >&2
+      return 1
+    fi
+    [[ "$attempt" == 5 ]] || sleep 2
+  done
+  echo "Unable to find Draft Release in repository list: $repo/$tag" >&2
+  return 1
 }
 
 check_tag_available() {
