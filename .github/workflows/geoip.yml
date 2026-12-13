@@ -221,8 +221,8 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          git -C publish remote set-url geoip "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git"
           if [ "${MMDB_PUSH_ATTEMPTED:-}" = "true" ] && [ -n "${MMDB_NEW_SHA:-}" ]; then
+            git -C publish remote set-url geoip "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git"
             CURRENT="$(git -C publish ls-remote geoip refs/heads/mmdb | awk '{print $1}')"
             if [ "$CURRENT" = "$MMDB_NEW_SHA" ]; then
               if [ "$MMDB_OLD_EXISTS" = "true" ]; then
