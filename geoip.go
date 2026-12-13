@@ -1963,7 +1963,7 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
 	return nil
 }
 
-// publishRelease 发布包含 CN 与 ASN 的完整数据库快照。
+// publishRelease 创建草稿并上传包含 CN 与 ASN 的完整数据库快照。
 func publishRelease(repo string, databases map[string][]byte, rebuilt map[string]bool) (string, error) {
 	if len(databases) != 2 {
 		return "failed", errors.New("Release snapshot must contain both databases")
