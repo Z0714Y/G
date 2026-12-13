@@ -65,9 +65,14 @@ var (
 // --- 程序入口与整体流程调度 ---
 func main() {
 	var err error
-	if os.Getenv("PUBLISH_RELEASE_ONLY") == "true" {
+	switch {
+	case os.Getenv("PREPARE_RELEASE_ONLY") == "true":
 		err = publishReleaseOnly()
-	} else {
+	case os.Getenv("PUBLISH_RELEASE_ONLY") == "true":
+		err = finalizeReleaseOnly()
+	case os.Getenv("CLEANUP_RELEASE_ONLY") == "true":
+		err = cleanupReleaseOnly()
+	default:
 		err = run()
 	}
 	if err != nil {
@@ -1568,6 +1573,20 @@ func publish(result buildResult, forceUpdate bool) error {
 	if err != nil {
 		return err
 	}
+	if path := os.Getenv("GITHUB_ENV"); path != "" {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			return err
+		}
+		_, writeErr := fmt.Fprintf(file, "MMDB_OLD_SHA=%s\nMMDB_OLD_EXISTS=%t\n", branchSHA, branchExists)
+		closeErr := file.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
 	oldHashes, oldDatabases := readPreviousSnapshot(repo, branchSHA, branchExists)
 	changed, successful, rebuilt, status := prepareDatabasePublication(result, oldHashes, oldDatabases)
 	snapshot := make(map[string][]byte, 2)
@@ -1635,7 +1654,7 @@ func publishReleaseOnly() error {
 		"cn.mmdb":  os.Getenv("CN_REBUILT") == "true",
 		"asn.mmdb": os.Getenv("ASN_REBUILT") == "true",
 	}
-	status, err := publishRelease(repo, databases, os.Getenv("FORCE_UPDATE") == "true", rebuilt)
+	status, err := publishRelease(repo, databases, rebuilt)
 	summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
 	if summaryPath != "" {
 		if file, openErr := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644); openErr == nil {
@@ -1744,35 +1763,6 @@ func nextReleaseTag(releases []githubRelease, now time.Time) string {
 		}
 	}
 	return fmt.Sprintf("%s-%s-%d", date, now.Format("15.04.05"), total+1)
-}
-
-// releaseAssetsMatch 检查本次成功构建的数据库是否已存在于发行版。
-func releaseAssetsMatch(repo string, release githubRelease, databases map[string][]byte) (bool, error) {
-	assets := make(map[string]githubReleaseAsset, len(release.Assets))
-	for _, asset := range release.Assets {
-		assets[asset.Name] = asset
-	}
-	for name, data := range databases {
-		asset, ok := assets[name]
-		if !ok {
-			return false, nil
-		}
-		expected := "sha256:" + sha256Bytes(data)
-		if asset.Digest != "" {
-			if asset.Digest != expected {
-				return false, nil
-			}
-			continue
-		}
-		downloaded, err := downloadGitHubAsset(repo, asset.ID)
-		if err != nil {
-			return false, fmt.Errorf("verify previous Release asset %s: %w", name, err)
-		}
-		if sha256Bytes(downloaded) != sha256Bytes(data) {
-			return false, nil
-		}
-	}
-	return len(databases) > 0, nil
 }
 
 // downloadGitHubAsset 通过带鉴权的 API 下载附件，支持私有仓库及 GitHub 安全重定向。
@@ -1974,7 +1964,7 @@ func deleteGitHubRelease(repo string, release githubRelease, tag string) error {
 }
 
 // publishRelease 发布包含 CN 与 ASN 的完整数据库快照。
-func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, rebuilt map[string]bool) (string, error) {
+func publishRelease(repo string, databases map[string][]byte, rebuilt map[string]bool) (string, error) {
 	if len(databases) != 2 {
 		return "failed", errors.New("Release snapshot must contain both databases")
 	}
@@ -1991,24 +1981,6 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 	releases, err := listGitHubReleases(repo)
 	if err != nil {
 		return "failed", err
-	}
-	var latest *githubRelease
-	for i := range releases {
-		item := &releases[i]
-		if !item.Draft && !item.Prerelease {
-			latest = item
-			break
-		}
-	}
-
-	if !forceUpdate && latest != nil {
-		same, err := releaseAssetsMatch(repo, *latest, databases)
-		if err != nil {
-			return "failed", err
-		}
-		if same {
-			return "skipped: complete database snapshot unchanged", nil
-		}
 	}
 
 	now := time.Now().In(time.FixedZone("CST", 8*60*60))
@@ -2042,13 +2014,82 @@ func publishRelease(repo string, databases map[string][]byte, forceUpdate bool, 
 			return "failed", fmt.Errorf("upload %s to Release %s: %w", name, tag, err)
 		}
 	}
-	if err := publishGitHubRelease(repo, release); err != nil {
-		if cleanupErr := deleteGitHubRelease(repo, release, tag); cleanupErr != nil {
-			return "failed: cleanup incomplete", fmt.Errorf("publish Release %s: %v; cleanup: %w", tag, err, cleanupErr)
+	if path := os.Getenv("GITHUB_ENV"); path != "" {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			return "failed", err
 		}
-		return "failed", fmt.Errorf("publish Release %s: %w", tag, err)
+		_, writeErr := fmt.Fprintf(file, "RELEASE_ID=%d\nRELEASE_TAG=%s\nRELEASE_PREPARED=true\n", release.ID, tag)
+		closeErr := file.Close()
+		if writeErr != nil {
+			return "failed", writeErr
+		}
+		if closeErr != nil {
+			return "failed", closeErr
+		}
 	}
-	return "published: " + tag, nil
+	return "prepared: " + tag, nil
+}
+
+
+// finalizeReleaseOnly publishes the prepared draft after both branches are synchronized.
+func finalizeReleaseOnly() error {
+	repo := os.Getenv("GITHUB_REPOSITORY")
+	id, err := strconv.ParseInt(os.Getenv("RELEASE_ID"), 10, 64)
+	if repo == "" || os.Getenv("GH_TOKEN") == "" || err != nil || id <= 0 {
+		return errors.New("GITHUB_REPOSITORY, GH_TOKEN, and a valid RELEASE_ID are required")
+	}
+	output, err := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, id), nil)
+	if err != nil {
+		return err
+	}
+	var release githubRelease
+	if err := json.Unmarshal(output, &release); err != nil {
+		return err
+	}
+	if release.ID != id || release.TagName != os.Getenv("RELEASE_TAG") || !release.Draft {
+		return errors.New("prepared Release identity or draft state does not match")
+	}
+	if err := publishGitHubRelease(repo, release); err != nil {
+		return fmt.Errorf("publish Release %s: %w", release.TagName, err)
+	}
+	if path := os.Getenv("GITHUB_ENV"); path != "" {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.WriteString("G_RELEASE_PUBLISHED=true\n")
+		closeErr := file.Close()
+		if writeErr != nil {
+			return writeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	fmt.Printf("Published Release: %s\n", release.TagName)
+	return nil
+}
+
+// cleanupReleaseOnly removes the prepared draft after branch rollback.
+func cleanupReleaseOnly() error {
+	repo := os.Getenv("GITHUB_REPOSITORY")
+	id, err := strconv.ParseInt(os.Getenv("RELEASE_ID"), 10, 64)
+	if repo == "" || os.Getenv("GH_TOKEN") == "" || err != nil || id <= 0 {
+		return errors.New("GITHUB_REPOSITORY, GH_TOKEN, and a valid RELEASE_ID are required")
+	}
+	output, err := githubAPIRequest(http.MethodGet, fmt.Sprintf("repos/%s/releases/%d", repo, id), nil)
+	if err != nil {
+		return err
+	}
+	var release githubRelease
+	if err := json.Unmarshal(output, &release); err != nil {
+		return err
+	}
+	if release.ID != id || release.TagName != os.Getenv("RELEASE_TAG") || !release.Draft {
+		return errors.New("refusing to clean up a Release that is not the expected draft")
+	}
+	return deleteGitHubRelease(repo, release, release.TagName)
 }
 
 // githubAPIRequest 统一处理 GitHub API 请求、鉴权、重试和响应检查。
