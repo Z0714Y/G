@@ -26,6 +26,8 @@ R_TAG=""
 G_RELEASE_ID=""
 R_RELEASE_ID=""
 NOTES=""
+G_DRAFT_STATE="$WORK_DIR/g-release-id"
+R_DRAFT_STATE="$WORK_DIR/r-release-id"
 G_DRAFT_ATTEMPTED=false
 R_DRAFT_ATTEMPTED=false
 G_PUSHED=false
@@ -104,7 +106,10 @@ create_draft() {
     echo "Unable to check Release tag $repo/$tag: $lookup" >&2
     return 1
   fi
-  GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" >/dev/null 2>&1 || true
+  GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" >/dev/null || {
+    echo "Release creation was not confirmed; leaving any possibly created tag untouched: $repo/$tag" >&2
+    return 1
+  }
   id="$(release_id "$repo" "$token" "$tag")"
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
   metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id")"
@@ -112,6 +117,7 @@ create_draft() {
     echo "Draft Release does not match this publication: $repo/$tag" >&2
     return 1
   }
+  printf '%s' "$id" > "$7"
   GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo" >/dev/null
   verify_assets "$repo" "$token" "$id"
   printf '%s' "$id"
@@ -141,10 +147,7 @@ cleanup_release() {
   local repo="$1" token="$2" tag="$3" id="$4" notes="$5" target="$6"
   local metadata response current actual_target tag_exists=false
 
-  [[ -n "$tag" ]] || return 0
-  if [[ -z "$id" ]]; then
-    id="$(release_id "$repo" "$token" "$tag")" || return 1
-  fi
+  [[ -n "$tag" && -n "$id" ]] || return 0
 
   if [[ -n "$id" ]]; then
     if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
@@ -227,9 +230,11 @@ rollback() {
   local failed=false
   echo "::group::GeoIP transaction rollback"
   if [[ "$R_DRAFT_ATTEMPTED" == true ]]; then
+    [[ -n "$R_RELEASE_ID" || ! -s "$R_DRAFT_STATE" ]] || R_RELEASE_ID="$(cat "$R_DRAFT_STATE")"
     cleanup_release "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_RELEASE_ID" "$NOTES" "$R_NEW_SHA" || failed=true
   fi
   if [[ "$G_DRAFT_ATTEMPTED" == true ]]; then
+    [[ -n "$G_RELEASE_ID" || ! -s "$G_DRAFT_STATE" ]] || G_RELEASE_ID="$(cat "$G_DRAFT_STATE")"
     cleanup_release "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_RELEASE_ID" "$NOTES" "$G_TARGET_SHA" || failed=true
   fi
   if [[ "$R_PUSHED" == true ]]; then
@@ -337,7 +342,7 @@ asn.mmdb: $ASN_STATUS"
 G_TARGET_SHA="$(remote_sha "$G_DIR" "$G_AUTH" main)"
 [[ "$G_TARGET_SHA" =~ ^[0-9a-f]{40,64}$ ]] || { echo "Unable to resolve G/main target SHA" >&2; exit 1; }
 G_DRAFT_ATTEMPTED=true
-G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_TARGET_SHA" "$NOTES" publish)"
+G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_TARGET_SHA" "$NOTES" publish "$G_DRAFT_STATE")"
 G_PUSHED=true
 git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/mmdb:$G_OLD_SHA" origin HEAD:refs/heads/mmdb
 [[ "$(remote_sha "$G_DIR" "$G_AUTH" mmdb)" == "$G_NEW_SHA" ]] || {
@@ -353,7 +358,7 @@ if [[ "$R_UPDATED" == true ]]; then
     exit 1
   }
   R_DRAFT_ATTEMPTED=true
-  R_RELEASE_ID="$(create_draft "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_NEW_SHA" "$NOTES" publish)"
+  R_RELEASE_ID="$(create_draft "$R_REPO" "$R_TOKEN" "$R_TAG" "$R_NEW_SHA" "$NOTES" publish "$R_DRAFT_STATE")"
 fi
 
 publish_draft "$G_REPO" "$G_TOKEN" "$G_RELEASE_ID" "$G_TAG"
