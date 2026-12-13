@@ -115,26 +115,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Capture previous R GeoIP SHA
-        if: ${{ success() && env.MMDB_PUBLISH == 'true' }}
-        shell: bash
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-        run: |
-          set -euo pipefail
-          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
-          if SHA="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$AUTH_HEADER" git -C r-repo ls-remote origin refs/heads/GeoIP | awk '{print $1}')"; then
-            if [ -n "$SHA" ]; then
-              echo "R_OLD_EXISTS=true" >> "$GITHUB_ENV"
-              echo "R_OLD_SHA=$SHA" >> "$GITHUB_ENV"
-            else
-              echo "R_OLD_EXISTS=false" >> "$GITHUB_ENV"
-            fi
-          else
-            echo "::error::Unable to read the previous R/GeoIP SHA."
-            exit 1
-          fi
-
       - name: Sync CN and ASN databases to R
         id: sync_r_geoip
         if: ${{ success() && env.MMDB_PUBLISH == 'true' && steps.publish_mmdb_branch.outcome == 'success' }}
@@ -156,6 +136,9 @@ jobs:
           # 仅在远端分支确实不存在时创建 orphan 分支；其他查询错误必须终止。
           if git_auth -C r-repo ls-remote --exit-code --heads origin GeoIP >/dev/null; then
             git_auth -C r-repo fetch origin refs/heads/GeoIP
+            R_OLD_SHA="$(git -C r-repo rev-parse FETCH_HEAD)"
+            echo "R_OLD_EXISTS=true" >> "$GITHUB_ENV"
+            echo "R_OLD_SHA=$R_OLD_SHA" >> "$GITHUB_ENV"
             git -C r-repo checkout -B GeoIP FETCH_HEAD
           else
             status=$?
@@ -163,6 +146,7 @@ jobs:
               echo "::error::Unable to check whether R/GeoIP exists (git exit $status)."
               exit "$status"
             fi
+            echo "R_OLD_EXISTS=false" >> "$GITHUB_ENV"
             git -C r-repo checkout --orphan GeoIP
             git -C r-repo rm -rf --ignore-unmatch .
           fi
@@ -202,6 +186,8 @@ jobs:
               echo "::error::Unable to fetch the latest R/GeoIP branch."
               exit 1
             fi
+            R_OLD_SHA="$(git -C r-repo rev-parse FETCH_HEAD)"
+            echo "R_OLD_SHA=$R_OLD_SHA" >> "$GITHUB_ENV"
             if ! git -C r-repo rebase FETCH_HEAD; then
               git -C r-repo rebase --abort || true
               echo "::error::R/GeoIP has conflicts that cannot be rebased automatically."
@@ -271,7 +257,7 @@ jobs:
 
       - name: Prepare R GeoIP Release Version
         id: r_geoip_release_version
-        if: ${{ steps.sync_r_geoip.outputs.updated == 'true' }}
+        if: ${{ success() && env.G_RELEASE_PUBLISHED == 'true' && steps.sync_r_geoip.outputs.updated == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.TOKEN }}
@@ -306,7 +292,7 @@ jobs:
             --notes "本次发布包含更新后的 cn.mmdb 和 asn.mmdb。"
 
       - name: R GeoIP Release Summary
-        if: ${{ always() && steps.sync_r_geoip.outputs.updated == 'true' }}
+        if: ${{ always() && env.G_RELEASE_PUBLISHED == 'true' && steps.sync_r_geoip.outputs.updated == 'true' }}
         shell: bash
         env:
           RESULT: ${{ steps.create_r_geoip_release.outcome }}
