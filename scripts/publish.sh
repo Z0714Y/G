@@ -34,7 +34,9 @@ gh_g() { GH_TOKEN="$G_TOKEN" gh "$@"; }
 gh_r() { GH_TOKEN="$R_TOKEN" gh "$@"; }
 
 remote_sha() {
-  git -C "$1" -c http.extraheader="$2" ls-remote origin "refs/heads/$3" | awk 'NR == 1 { print $1 }'
+  local refs
+  refs="$(git -C "$1" -c http.extraheader="$2" ls-remote origin "refs/heads/$3")" || return 1
+  awk 'NR == 1 { print $1 }' <<<"$refs"
 }
 
 release_id() {
@@ -73,6 +75,10 @@ create_draft() {
   GH_TOKEN="$token" gh release create "$tag" --draft --target "$target" --title "$tag" --notes "$notes" --repo "$repo" >/dev/null 2>&1 || true
   id="$(release_id "$repo" "$token" "$tag")"
   [[ "$id" =~ ^[0-9]+$ ]] || { echo "Unable to confirm Draft Release: $repo/$tag" >&2; return 1; }
+  [[ "$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" --jq '.draft')" == "true" ]] || {
+    echo "Release is not a draft: $repo/$tag" >&2
+    return 1
+  }
   GH_TOKEN="$token" gh release upload "$tag" "$dir/cn.mmdb" "$dir/asn.mmdb" --repo "$repo" >/dev/null
   verify_assets "$repo" "$token" "$id"
   printf '%s' "$id"
@@ -111,7 +117,10 @@ cleanup_release() {
 rollback_branch() {
   local repo="$1" auth="$2" dir="$3" branch="$4" old="$5" new="$6" current current_display
   [[ -n "$new" ]] || return 0
-  current="$(remote_sha "$dir" "$auth" "$branch")"
+  current="$(remote_sha "$dir" "$auth" "$branch")" || {
+    echo "Unable to inspect $repo/$branch before rollback" >&2
+    return 1
+  }
   if [[ "$current" == "$old" || ( -z "$current" && -z "$old" ) ]]; then
     return 0
   fi
