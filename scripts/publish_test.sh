@@ -40,6 +40,8 @@ trap 'rm -rf "$tmp" "$GITHUB_STEP_SUMMARY"' EXIT
 
 # Normal rollback restores only the commit created by this transaction.
 read -r old new < <(setup_repo "$tmp/normal" "$tmp/normal-work")
+verify_branch_head test AUTH "$tmp/normal-work" main "$new"
+pass "branch head verification accepts the transaction's expected SHA"
 rollback_branch test AUTH "$tmp/normal-work" main "$old" "$new"
 eq "$(git -C "$tmp/normal-work" ls-remote origin refs/heads/main | awk '{print $1}')" "$old" "normal rollback"
 pass "branch rollback restores the recorded old SHA"
@@ -50,6 +52,10 @@ echo concurrent > "$tmp/race-work/data"
 git -C "$tmp/race-work" commit -am concurrent >/dev/null
 other="$(git -C "$tmp/race-work" rev-parse HEAD)"
 git -C "$tmp/race-work" push origin HEAD:main >/dev/null 2>&1
+if verify_branch_head test AUTH "$tmp/race-work" main "$new"; then
+  fail "branch-head verification accepted a concurrent update"
+fi
+pass "branch-head verification detects a concurrent update"
 if rollback_branch test AUTH "$tmp/race-work" main "$old" "$new"; then
   fail "rollback accepted a concurrently moved branch"
 fi
