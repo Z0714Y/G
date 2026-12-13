@@ -244,7 +244,6 @@ R_COUNT="$(gh_r api --paginate "repos/$R_REPO/releases" --jq '.[] | select(.tag_
 G_TAG="$VERSION-$G_COUNT"
 R_TAG="GeoIP-$VERSION-$R_COUNT"
 check_tag_available "$G_REPO" "$G_TOKEN" "$G_TAG"
-check_tag_available "$R_REPO" "$R_TOKEN" "$R_TAG"
 
 mkdir -p "$G_DIR"
 git -C "$G_DIR" init --object-format=sha256
@@ -290,6 +289,7 @@ if ! git -C "$R_DIR" diff --cached --quiet || [[ "$FORCE_UPDATE" == true ]]; the
   fi
   R_NEW_SHA="$(git -C "$R_DIR" rev-parse HEAD)"
   R_UPDATED=true
+  check_tag_available "$R_REPO" "$R_TOKEN" "$R_TAG"
 fi
 
 NOW="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
