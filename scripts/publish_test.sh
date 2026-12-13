@@ -148,6 +148,7 @@ pass "publish failure is detected when remote state remains draft"
 
 # Resolve nested annotated tags until the final commit object.
 gh() {
+  echo "MOCK mode=$MOCK_MODE args=$*" >&2
   case "$*" in
     *git/ref/tags/nested-tag*)
       printf '{"object":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","type":"tag"}}'
