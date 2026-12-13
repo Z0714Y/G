@@ -96,6 +96,33 @@ pass "both branch heads are restored after a later publication failure"
 cleanup_release test token existing-tag "" "" "$g_new"
 pass "Release cleanup is skipped without confirmed transaction ownership"
 
+# Existing tags must not be treated as resources created by this transaction.
+gh() {
+  case "$MOCK_MODE:$*" in
+    preexisting:*git/ref/tags*) printf '{"ref":"refs/tags/test-tag"}';;
+    create:*git/ref/tags*) echo "HTTP 404" >&2; return 1;;
+    create:*releases/tags/test-tag*) printf '{"id":123}';;
+    create:*releases/123*) printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes","draft":true,"assets":[]}';;
+    create:*release\ create*) return 0;;
+    create:*release\ upload*) return 1;;
+    *) echo "Unexpected mock command: $*" >&2; return 1;;
+  esac
+}
+state="$tmp/preexisting-id"
+if MOCK_MODE=preexisting create_draft test token test-tag target notes publish "$state"; then
+  fail "create_draft accepted a pre-existing tag"
+fi
+[[ ! -s "$state" ]] || fail "pre-existing tag was recorded as transaction-owned"
+pass "pre-existing tags are not recorded for cleanup"
+
+state="$tmp/created-id"
+if MOCK_MODE=create create_draft test token test-tag target notes publish "$state"; then
+  fail "mock asset upload unexpectedly succeeded"
+fi
+eq "$(cat "$state")" "123" "created Draft ownership state"
+unset -f gh
+pass "a confirmed Draft is recorded before asset upload, allowing safe cleanup after upload failure"
+
 # A publish request can time out after succeeding remotely; inspect remote state before failing.
 mock="$tmp/bin"
 mkdir -p "$mock"
