@@ -166,6 +166,8 @@ unset -f gh
 pass "nested annotated tags resolve to the final commit"
 
 unset -f cleanup_release
+source "$ROOT/scripts/publish.sh"
+rm -rf "$WORK_DIR"
 
 # Exercise cleanup_release with a stateful shell mock.
 MOCK_RELEASE_FILE="$tmp/cleanup-release"
