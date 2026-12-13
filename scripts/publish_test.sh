@@ -146,4 +146,93 @@ if PATH="$mock:$PATH" MOCK_DRAFT_STATE=true publish_draft test token 1 tag; then
 fi
 pass "publish failure is detected when remote state remains draft"
 
+# Resolve nested annotated tags until the final commit object.
+gh() {
+  case "$*" in
+    *git/ref/tags/nested-tag*)
+      printf '{"object":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","type":"tag"}}'
+      ;;
+    *git/tags/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa*)
+      printf '{"object":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","type":"tag"}}'
+      ;;
+    *git/tags/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb*)
+      printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
+      ;;
+    *) echo "Unexpected nested-tag mock: $*" >&2; return 1 ;;
+  esac
+}
+eq "$(tag_target_sha test token nested-tag)" "cccccccccccccccccccccccccccccccccccccccc" "nested annotated tag target"
+unset -f gh
+pass "nested annotated tags resolve to the final commit"
+
+# A timed-out Release DELETE is accepted only when a follow-up read confirms deletion.
+MOCK_RELEASE=present
+MOCK_TAG=present
+gh() {
+  case "$*" in
+    *"repos/test/releases/123"*)
+      if [[ "$*" == *"--method DELETE"* ]]; then
+        MOCK_RELEASE=absent
+        return 1
+      fi
+      if [[ "$MOCK_RELEASE" == absent ]]; then
+        echo "HTTP 404" >&2
+        return 1
+      fi
+      printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
+      ;;
+    *"repos/test/git/ref/tags/test-tag"*)
+      if [[ "$MOCK_TAG" == absent ]]; then
+        echo "HTTP 404" >&2
+        return 1
+      fi
+      printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
+      ;;
+    *"repos/test/git/refs/tags/test-tag"*)
+      MOCK_TAG=absent
+      ;;
+    *) echo "Unexpected cleanup mock: $*" >&2; return 1 ;;
+  esac
+}
+cleanup_release test token test-tag 123 notes target
+eq "$MOCK_RELEASE" absent "ambiguous Release DELETE"
+eq "$MOCK_TAG" absent "tag cleanup after confirmed Release deletion"
+unset -f gh
+pass "ambiguous Release deletion is reconciled against remote state"
+
+# A failed tag DELETE is accepted only when a follow-up read confirms the tag is gone.
+MOCK_RELEASE=present
+MOCK_TAG=present
+gh() {
+  case "$*" in
+    *"repos/test/releases/123"*)
+      if [[ "$*" == *"--method DELETE"* ]]; then
+        MOCK_RELEASE=absent
+        return 0
+      fi
+      if [[ "$MOCK_RELEASE" == absent ]]; then
+        echo "HTTP 404" >&2
+        return 1
+      fi
+      printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
+      ;;
+    *"repos/test/git/ref/tags/test-tag"*)
+      if [[ "$MOCK_TAG" == absent ]]; then
+        echo "HTTP 404" >&2
+        return 1
+      fi
+      printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
+      ;;
+    *"repos/test/git/refs/tags/test-tag"*)
+      MOCK_TAG=absent
+      return 1
+      ;;
+    *) echo "Unexpected tag cleanup mock: $*" >&2; return 1 ;;
+  esac
+}
+cleanup_release test token test-tag 123 notes target
+eq "$MOCK_TAG" absent "ambiguous tag DELETE"
+unset -f gh
+pass "ambiguous tag deletion is reconciled against remote state"
+
 echo "All publish transaction tests passed."
