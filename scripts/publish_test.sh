@@ -204,16 +204,19 @@ MOCK_RELEASE_FILE="$tmp/release-state"
 MOCK_TAG_FILE="$tmp/tag-state"
 : > "$MOCK_RELEASE_FILE"
 : > "$MOCK_TAG_FILE"
-PATH="$mock:$PATH" MOCK_MODE=release-timeout MOCK_RELEASE_FILE="$MOCK_RELEASE_FILE" MOCK_TAG_FILE="$MOCK_TAG_FILE" \
-  cleanup_release test token test-tag 123 notes cccccccccccccccccccccccccccccccccccccccc
+PATH="$mock:$PATH"
+MOCK_MODE=release-timeout
+export PATH MOCK_MODE MOCK_RELEASE_FILE MOCK_TAG_FILE
+cleanup_release test token test-tag 123 notes cccccccccccccccccccccccccccccccccccccccc
 [[ ! -f "$MOCK_RELEASE_FILE" ]] || fail "ambiguous Release DELETE was not reconciled"
 [[ ! -f "$MOCK_TAG_FILE" ]] || fail "tag was not deleted after Release deletion was confirmed"
 pass "ambiguous Release deletion is reconciled against remote state"
 
 : > "$MOCK_RELEASE_FILE"
 : > "$MOCK_TAG_FILE"
-PATH="$mock:$PATH" MOCK_MODE=tag-timeout MOCK_RELEASE_FILE="$MOCK_RELEASE_FILE" MOCK_TAG_FILE="$MOCK_TAG_FILE" \
-  cleanup_release test token test-tag 123 notes cccccccccccccccccccccccccccccccccccccccc
+MOCK_MODE=tag-timeout
+export MOCK_MODE
+cleanup_release test token test-tag 123 notes cccccccccccccccccccccccccccccccccccccccc
 [[ ! -f "$MOCK_TAG_FILE" ]] || fail "ambiguous tag DELETE was not reconciled"
 pass "ambiguous tag deletion is reconciled against remote state"
 
