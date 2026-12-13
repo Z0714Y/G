@@ -165,4 +165,112 @@ eq "$(tag_target_sha test token nested-tag)" "cccccccccccccccccccccccccccccccccc
 unset -f gh
 pass "nested annotated tags resolve to the final commit"
 
+# Exercise cleanup_release through an executable gh mock and persistent remote state.
+mock="$tmp/cleanup-bin"
+mkdir -p "$mock"
+cat > "$mock/gh" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  *"releases/123"*)
+    if [[ "$*" == *"--method DELETE"* ]]; then
+      rm -f "$MOCK_RELEASE_FILE"
+      case "$MOCK_MODE" in
+        release-delete-timeout|release-delete-5xx) exit 1 ;;
+      esac
+      exit 0
+    fi
+    case "$MOCK_MODE" in
+      release-403) echo "HTTP 403" >&2; exit 1 ;;
+      release-5xx) echo "HTTP 502" >&2; exit 1 ;;
+    esac
+    if [[ ! -f "$MOCK_RELEASE_FILE" ]]; then
+      echo "HTTP 404" >&2
+      exit 1
+    fi
+    if [[ "$MOCK_MODE" == mismatch ]]; then
+      printf '{"tag_name":"other","name":"other","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
+    else
+      printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"%s","body":"notes"}' "$MOCK_TARGET"
+    fi
+    ;;
+  *"git/ref/tags/test-tag"*)
+    case "$MOCK_MODE" in
+      tag-403) echo "HTTP 403" >&2; exit 1 ;;
+      tag-5xx) echo "HTTP 502" >&2; exit 1 ;;
+    esac
+    if [[ ! -f "$MOCK_TAG_FILE" ]]; then
+      echo "HTTP 404" >&2
+      exit 1
+    fi
+    printf '{"object":{"sha":"%s","type":"commit"}}' "$MOCK_TARGET"
+    ;;
+  *"git/refs/tags/test-tag"*)
+    rm -f "$MOCK_TAG_FILE"
+    case "$MOCK_MODE" in
+      tag-delete-timeout|tag-delete-5xx) exit 1 ;;
+    esac
+    exit 0
+    ;;
+  *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
+esac
+MOCK
+chmod +x "$mock/gh"
+
+MOCK_RELEASE_FILE="$tmp/cleanup-release"
+MOCK_TAG_FILE="$tmp/cleanup-tag"
+MOCK_TARGET=cccccccccccccccccccccccccccccccccccccccc
+export MOCK_RELEASE_FILE MOCK_TAG_FILE MOCK_TARGET
+
+run_cleanup() {
+  local mode="$1" expected="$2"
+  MOCK_MODE="$mode"
+  export MOCK_MODE
+  : > "$MOCK_RELEASE_FILE"
+  : > "$MOCK_TAG_FILE"
+  if [[ "$expected" == success ]]; then
+    PATH="$mock:$PATH" cleanup_release test token test-tag 123 notes "$MOCK_TARGET" ||
+      fail "cleanup unexpectedly failed in $mode"
+  else
+    if PATH="$mock:$PATH" cleanup_release test token test-tag 123 notes "$MOCK_TARGET"; then
+      fail "cleanup unexpectedly succeeded in $mode"
+    fi
+  fi
+}
+
+run_cleanup release-403 failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "403 must preserve Release and tag"
+pass "Release 403 fails closed"
+
+run_cleanup release-5xx failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "5xx must preserve Release and tag"
+pass "Release 5xx fails closed"
+
+run_cleanup tag-403 failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "tag 403 must preserve Release and tag"
+pass "Tag 403 fails closed"
+
+run_cleanup tag-5xx failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "tag 5xx must preserve Release and tag"
+pass "Tag 5xx fails closed"
+
+run_cleanup mismatch failure
+[[ -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "metadata mismatch must preserve Release and tag"
+pass "Release metadata mismatch prevents deletion"
+
+run_cleanup release-delete-timeout success
+[[ ! -f "$MOCK_RELEASE_FILE" && ! -f "$MOCK_TAG_FILE" ]] || fail "Release timeout reconciliation failed"
+pass "Release DELETE timeout is reconciled by remote 404"
+
+run_cleanup tag-delete-timeout success
+[[ ! -f "$MOCK_RELEASE_FILE" && ! -f "$MOCK_TAG_FILE" ]] || fail "tag timeout reconciliation failed"
+pass "Tag DELETE timeout is reconciled by remote 404"
+
+run_cleanup release-delete-5xx failure
+[[ ! -f "$MOCK_RELEASE_FILE" && -f "$MOCK_TAG_FILE" ]] || fail "Release 5xx must not delete tag if Release remains"
+pass "Release DELETE 5xx preserves the tag when Release remains"
+
+run_cleanup tag-delete-5xx failure
+[[ ! -f "$MOCK_RELEASE_FILE" && ! -f "$MOCK_TAG_FILE" ]] || fail "Tag 5xx reconciliation failed"
+pass "Tag DELETE 5xx is reconciled when remote ref is gone"
+
 echo "All publish transaction tests passed."
