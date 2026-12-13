@@ -211,6 +211,7 @@ gh() {
 run_cleanup() {
   local mode="$1" expected="$2"
   MOCK_MODE="$mode"
+  export MOCK_MODE
   : > "$MOCK_RELEASE_FILE"
   : > "$MOCK_TAG_FILE"
   if [[ "$expected" == success ]]; then
