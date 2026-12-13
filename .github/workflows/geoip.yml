@@ -192,6 +192,7 @@ jobs:
               exit 1
             fi
             R_OLD_SHA="$(git -C r-repo rev-parse FETCH_HEAD)"
+            echo "R_OLD_EXISTS=true" >> "$GITHUB_ENV"
             echo "R_OLD_SHA=$R_OLD_SHA" >> "$GITHUB_ENV"
             if ! git -C r-repo rebase FETCH_HEAD; then
               git -C r-repo rebase --abort || true
