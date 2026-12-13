@@ -165,76 +165,56 @@ eq "$(tag_target_sha test token nested-tag)" "cccccccccccccccccccccccccccccccccc
 unset -f gh
 pass "nested annotated tags resolve to the final commit"
 
-# A timed-out Release DELETE is accepted only when a follow-up read confirms deletion.
+# Reconcile ambiguous Release and tag DELETE responses against remote state.
+mock="$tmp/cleanup-bin"
+mkdir -p "$mock"
+cat > "$mock/gh" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  *"repos/test/releases/123"*)
+    if [[ "$2" == "--method" && "$3" == "DELETE" ]]; then
+      rm -f "$MOCK_RELEASE_FILE"
+      [[ "$MOCK_MODE" == release-timeout ]] && exit 1
+      exit 0
+    fi
+    if [[ ! -f "$MOCK_RELEASE_FILE" ]]; then
+      echo "HTTP 404" >&2
+      exit 1
+    fi
+    printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
+    ;;
+  *"repos/test/git/ref/tags/test-tag"*)
+    if [[ ! -f "$MOCK_TAG_FILE" ]]; then
+      echo "HTTP 404" >&2
+      exit 1
+    fi
+    printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
+    ;;
+  *"repos/test/git/refs/tags/test-tag"*)
+    rm -f "$MOCK_TAG_FILE"
+    [[ "$MOCK_MODE" == tag-timeout ]] && exit 1
+    exit 0
+    ;;
+  *) echo "Unexpected cleanup mock: $*" >&2; exit 1 ;;
+esac
+MOCK
+chmod +x "$mock/gh"
+
 MOCK_RELEASE_FILE="$tmp/release-state"
 MOCK_TAG_FILE="$tmp/tag-state"
 : > "$MOCK_RELEASE_FILE"
 : > "$MOCK_TAG_FILE"
-gh() {
-  case "$*" in
-    *"repos/test/releases/123"*)
-      if [[ "$*" == *"--method DELETE"* ]]; then
-        rm -f "$MOCK_RELEASE_FILE"
-        return 1
-      fi
-      if [[ ! -f "$MOCK_RELEASE_FILE" ]]; then
-        echo "HTTP 404" >&2
-        return 1
-      fi
-      printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
-      ;;
-    *"repos/test/git/ref/tags/test-tag"*)
-      if [[ ! -f "$MOCK_TAG_FILE" ]]; then
-        echo "HTTP 404" >&2
-        return 1
-      fi
-      printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
-      ;;
-    *"repos/test/git/refs/tags/test-tag"*)
-      rm -f "$MOCK_TAG_FILE"
-      ;;
-    *) echo "Unexpected cleanup mock: $*" >&2; return 1 ;;
-  esac
-}
-cleanup_release test token test-tag 123 notes target
+PATH="$mock:$PATH" MOCK_MODE=release-timeout MOCK_RELEASE_FILE="$MOCK_RELEASE_FILE" MOCK_TAG_FILE="$MOCK_TAG_FILE" \
+  cleanup_release test token test-tag 123 notes target
 [[ ! -f "$MOCK_RELEASE_FILE" ]] || fail "ambiguous Release DELETE was not reconciled"
 [[ ! -f "$MOCK_TAG_FILE" ]] || fail "tag was not deleted after Release deletion was confirmed"
-unset -f gh
 pass "ambiguous Release deletion is reconciled against remote state"
 
-# A failed tag DELETE is accepted only when a follow-up read confirms the tag is gone.
 : > "$MOCK_RELEASE_FILE"
 : > "$MOCK_TAG_FILE"
-gh() {
-  case "$*" in
-    *"repos/test/releases/123"*)
-      if [[ "$*" == *"--method DELETE"* ]]; then
-        rm -f "$MOCK_RELEASE_FILE"
-        return 0
-      fi
-      if [[ ! -f "$MOCK_RELEASE_FILE" ]]; then
-        echo "HTTP 404" >&2
-        return 1
-      fi
-      printf '{"tag_name":"test-tag","name":"test-tag","target_commitish":"target","body":"notes"}'
-      ;;
-    *"repos/test/git/ref/tags/test-tag"*)
-      if [[ ! -f "$MOCK_TAG_FILE" ]]; then
-        echo "HTTP 404" >&2
-        return 1
-      fi
-      printf '{"object":{"sha":"cccccccccccccccccccccccccccccccccccccccc","type":"commit"}}'
-      ;;
-    *"repos/test/git/refs/tags/test-tag"*)
-      rm -f "$MOCK_TAG_FILE"
-      return 1
-      ;;
-    *) echo "Unexpected tag cleanup mock: $*" >&2; return 1 ;;
-  esac
-}
-cleanup_release test token test-tag 123 notes target
+PATH="$mock:$PATH" MOCK_MODE=tag-timeout MOCK_RELEASE_FILE="$MOCK_RELEASE_FILE" MOCK_TAG_FILE="$MOCK_TAG_FILE" \
+  cleanup_release test token test-tag 123 notes target
 [[ ! -f "$MOCK_TAG_FILE" ]] || fail "ambiguous tag DELETE was not reconciled"
-unset -f gh
 pass "ambiguous tag deletion is reconciled against remote state"
 
 echo "All publish transaction tests passed."
