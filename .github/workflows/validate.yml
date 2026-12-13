@@ -18,9 +18,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Check formatting
-        run: |
-          gofmt -d geoip.go
-          gofmt -l .
+        run: test -z "$(gofmt -l .)"
       - name: Test
         run: go test ./...
       - name: Vet
