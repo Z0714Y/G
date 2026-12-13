@@ -43,17 +43,31 @@ remote_sha() {
 }
 
 release_id() {
-  local repo="$1" token="$2" tag="$3"
-  GH_TOKEN="$token" gh api "repos/$repo/releases/tags/$tag" --jq .id
+  local repo="$1" token="$2" tag="$3" response
+  if response="$(GH_TOKEN="$token" gh api "repos/$repo/releases/tags/$tag" 2>&1)"; then
+    jq -r .id <<<"$response"
+  elif [[ "$response" == *"HTTP 404"* ]]; then
+    return 0
+  else
+    echo "Unable to inspect Release $repo/$tag: $response" >&2
+    return 1
+  fi
 }
 
 check_tag_available() {
-  local repo="$1" token="$2" tag="$3" lookup
-  if lookup="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
+  local repo="$1" token="$2" tag="$3" response
+  if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
     echo "Release tag already exists: $repo/$tag" >&2
     return 1
-  elif [[ "$lookup" != *"HTTP 404"* ]]; then
-    echo "Unable to check Release tag $repo/$tag: $lookup" >&2
+  elif [[ "$response" != *"HTTP 404"* ]]; then
+    echo "Unable to check Release tag $repo/$tag: $response" >&2
+    return 1
+  fi
+  if response="$(GH_TOKEN="$token" gh api "repos/$repo/releases/tags/$tag" 2>&1)"; then
+    echo "Release already exists: $repo/$tag" >&2
+    return 1
+  elif [[ "$response" != *"HTTP 404"* ]]; then
+    echo "Unable to check Release $repo/$tag: $response" >&2
     return 1
   fi
 }
@@ -109,16 +123,14 @@ publish_draft() {
 }
 
 cleanup_release() {
-  local repo="$1" token="$2" tag="$3" id="$4" notes="$5" metadata current owned=false
+  local repo="$1" token="$2" tag="$3" id="$4" notes="$5"
+  local metadata response current owned=false
   [[ -n "$tag" ]] || return 0
   if [[ -z "$id" ]]; then
-    id="$(release_id "$repo" "$token" "$tag" 2>/dev/null || true)"
-  else
-    owned=true
+    id="$(release_id "$repo" "$token" "$tag")" || return 1
   fi
   if [[ -n "$id" ]]; then
-    metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>/dev/null || true)"
-    if [[ -n "$metadata" ]]; then
+    if metadata="$(GH_TOKEN="$token" gh api "repos/$repo/releases/$id" 2>&1)"; then
       current="$(jq -r '.tag_name' <<<"$metadata")"
       if [[ "$current" != "$tag" || "$(jq -r '.body' <<<"$metadata")" != "$notes" ]]; then
         echo "Refusing to delete a Release that does not match this transaction: $repo/$tag" >&2
@@ -126,20 +138,31 @@ cleanup_release() {
       fi
       owned=true
       GH_TOKEN="$token" gh api --method DELETE "repos/$repo/releases/$id" >/dev/null 2>&1 || true
-      current="$(release_id "$repo" "$token" "$tag" 2>/dev/null || true)"
+      current="$(release_id "$repo" "$token" "$tag")" || return 1
       [[ -z "$current" ]] || { echo "Release cleanup failed: $repo/$tag" >&2; return 1; }
+    elif [[ "$metadata" == *"HTTP 404"* ]]; then
+      owned=true
+    else
+      echo "Unable to inspect Release before cleanup: $repo/$tag: $metadata" >&2
+      return 1
     fi
   fi
-  if GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+  if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
     [[ "$owned" == true ]] || {
       echo "Refusing to delete an unverified Release tag: $repo/$tag" >&2
       return 1
     }
-    GH_TOKEN="$token" gh api --method DELETE "repos/$repo/git/refs/tags/$tag" >/dev/null
-    GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1 && {
+    GH_TOKEN="$token" gh api --method DELETE "repos/$repo/git/refs/tags/$tag" >/dev/null 2>&1 || true
+    if response="$(GH_TOKEN="$token" gh api "repos/$repo/git/ref/tags/$tag" 2>&1)"; then
       echo "Release tag cleanup failed: $repo/$tag" >&2
       return 1
-    }
+    elif [[ "$response" != *"HTTP 404"* ]]; then
+      echo "Unable to verify Release tag cleanup: $repo/$tag: $response" >&2
+      return 1
+    fi
+  elif [[ "$response" != *"HTTP 404"* ]]; then
+    echo "Unable to inspect Release tag before cleanup: $repo/$tag: $response" >&2
+    return 1
   fi
 }
 rollback_branch() {
