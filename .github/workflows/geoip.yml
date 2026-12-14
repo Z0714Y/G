@@ -1,0 +1,205 @@
+name: geoip.yml
+
+on:
+  schedule:
+    - cron: "0 21 * * *"
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('geoip-pr-{0}', github.event.pull_request.number) || 'geoip-main-mmdb-release' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout GeoIP
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting and shell syntax
+        run: |
+          test -z "$(gofmt -l .)"
+          bash -n scripts/publish.sh
+          bash scripts/publish_test.sh
+
+      - name: Run Go tests and static analysis
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Checkout private MaxMind sources
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Z0714Y/Y
+          ref: main
+          token: ${{ secrets.TOKEN }}
+          path: .private-source
+          sparse-checkout: |
+            Maxmind/Country.mmdb
+            Maxmind/GeoLite2-Country-CSV.zip
+            Maxmind/ASN.mmdb
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage private MaxMind sources
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          cn_enabled="$(jq '[.input[] | select(.database == "cn-private" and .enabled == true)] | length' config.json)"
+          csv_enabled="$(jq '[.input[] | select(.database == "cn-private" and .type == "maxmindGeoLite2CountryCSV" and .enabled == true)] | length' config.json)"
+          asn_enabled="$(jq '[.input[] | select(.database == "asn" and .enabled == true)] | length' config.json)"
+          mkdir -p private/Maxmind
+          if (( cn_enabled > 0 )); then
+            cp .private-source/Maxmind/Country.mmdb private/Maxmind/Country.mmdb
+            test -s private/Maxmind/Country.mmdb
+          fi
+          if (( csv_enabled > 0 )); then
+            cp .private-source/Maxmind/GeoLite2-Country-CSV.zip private/Maxmind/GeoLite2-Country-CSV.zip
+            test -s private/Maxmind/GeoLite2-Country-CSV.zip
+          fi
+          if (( asn_enabled > 0 )); then
+            cp .private-source/Maxmind/ASN.mmdb private/Maxmind/ASN.mmdb
+            test -s private/Maxmind/ASN.mmdb
+          fi
+
+      - name: Build and prepare snapshot without publishing
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GITHUB_EVENT_NAME: pull_request
+          FORCE_UPDATE: "false"
+          GH_TOKEN: ${{ github.token }}
+        run: go run .
+
+  build:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout GeoIP
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check Go formatting
+        run: test -z "$(gofmt -l .)"
+
+      - name: Run Go tests and static analysis
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Checkout private MaxMind sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Z0714Y/Y
+          ref: main
+          token: ${{ secrets.TOKEN }}
+          path: .private-source
+          sparse-checkout: |
+            Maxmind/Country.mmdb
+            Maxmind/GeoLite2-Country-CSV.zip
+            Maxmind/ASN.mmdb
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Stage private MaxMind sources
+        run: |
+          set -euo pipefail
+          cn_enabled="$(jq '[.input[] | select(.database == "cn-private" and .enabled == true)] | length' config.json)"
+          csv_enabled="$(jq '[.input[] | select(.database == "cn-private" and .type == "maxmindGeoLite2CountryCSV" and .enabled == true)] | length' config.json)"
+          asn_enabled="$(jq '[.input[] | select(.database == "asn" and .enabled == true)] | length' config.json)"
+          mkdir -p private/Maxmind
+          if (( cn_enabled > 0 )); then
+            cp .private-source/Maxmind/Country.mmdb private/Maxmind/Country.mmdb
+            test -s private/Maxmind/Country.mmdb
+          fi
+          if (( csv_enabled > 0 )); then
+            cp .private-source/Maxmind/GeoLite2-Country-CSV.zip private/Maxmind/GeoLite2-Country-CSV.zip
+            test -s private/Maxmind/GeoLite2-Country-CSV.zip
+          fi
+          if (( asn_enabled > 0 )); then
+            cp .private-source/Maxmind/ASN.mmdb private/Maxmind/ASN.mmdb
+            test -s private/Maxmind/ASN.mmdb
+          fi
+
+      - name: Build, validate, and publish databases
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
+          GH_TOKEN: ${{ github.token }}
+        run: go run .
+
+      - name: Publish databases transaction
+        if: ${{ success() && env.MMDB_PUBLISH == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TOKEN: ${{ secrets.TOKEN }}
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
+          CN_REBUILT: ${{ env.CN_REBUILT }}
+          ASN_REBUILT: ${{ env.ASN_REBUILT }}
+        run: bash scripts/publish.sh
+
+      - name: Keep only the latest GeoIP Release
+        if: success()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          set -euo pipefail
+
+          cleanup_releases() {
+            local repo="$1" token="$2" pattern="$3"
+            local data count latest_tag entries tag remaining
+
+            data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')"
+            count="$(jq --arg pattern "$pattern" '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | length' <<< "$data")"
+            if [[ "$count" == 0 ]]; then
+              echo "No published GeoIP Release to clean up: $repo"
+              return 0
+            fi
+
+            latest_tag="$(jq --arg pattern "$pattern" -r '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | sort_by(.published_at) | reverse | .[0].tag_name' <<< "$data")"
+            entries="$(jq --arg pattern "$pattern" -r '([.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | sort_by(.published_at) | reverse | .[1:]) | .[].tag_name' <<< "$data")"
+
+            while IFS= read -r tag; do
+              [[ -n "$tag" ]] || continue
+              echo "Deleting old GeoIP Release: $repo/$tag"
+              GH_TOKEN="$token" gh release delete "$tag" --cleanup-tag --yes --repo "$repo"
+            done <<< "$entries"
+
+            data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')"
+            remaining="$(jq --arg pattern "$pattern" '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | length' <<< "$data")"
+            [[ "$remaining" == 1 ]] || {
+              echo "Expected one published GeoIP Release after cleanup; found $remaining in $repo" >&2
+              return 1
+            }
+
+            jq --arg pattern "$pattern" -e --arg tag "$latest_tag" '([.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | sort_by(.published_at) | reverse) as $r | ($r | length) == 1 and $r[0].tag_name == $tag' <<< "$data" >/dev/null
+            echo "Retained latest GeoIP Release: $repo/$latest_tag"
+          }
+
+          # G 管理 G/GeoIP 和 R/GeoIP；R/Rules 由 Y 仓库管理。
+          cleanup_releases "$GITHUB_REPOSITORY" "$GITHUB_TOKEN" "^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{2}\.[0-9]{2}\.[0-9]{2}-[0-9]+$"
+          cleanup_releases "Z0714Y/R" "$TOKEN" "^GeoIP-"
