@@ -24,17 +24,18 @@ snapshot() {
     temp="$(mktemp -d)"
     dir="$temp/repo"
     git -c http.extraheader="$auth" clone --no-checkout "https://github.com/$repo.git" "$dir"
-    git -C "$dir" fetch origin "refs/heads/$branch"
+    git -C "$dir" -c http.extraheader="$auth" fetch origin "refs/heads/$branch"
     git -C "$dir" checkout -B "$branch" FETCH_HEAD
   else
     [[ -d "$dir/.git" ]] || fail "Not a Git working tree: $dir"
-    git -C "$dir" fetch origin "refs/heads/$branch"
+    git -C "$dir" -c http.extraheader="$auth" fetch origin "refs/heads/$branch"
     remote="$(git -C "$dir" rev-parse FETCH_HEAD)"
     base="$(git -C "$dir" rev-parse HEAD)"
-    [[ "$remote" == "$base" ]] || fail "$repo/$branch changed since checkout; refusing to overwrite it."
+    merge_base="$(git -C "$dir" merge-base "$base" "$remote")"
+    [[ "$merge_base" == "$remote" ]] || fail "$repo/$branch changed since checkout; refusing to overwrite it."
   fi
 
-  base="$(git -C "$dir" rev-parse HEAD)"
+  base="$remote"
   git -C "$dir" config user.name "github-actions[bot]"
   git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
   git -C "$dir" add -A
