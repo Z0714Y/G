@@ -26,6 +26,7 @@ snapshot() {
     git -c http.extraheader="$auth" clone --no-checkout "https://github.com/$repo.git" "$dir"
     git -C "$dir" -c http.extraheader="$auth" fetch origin "refs/heads/$branch"
     git -C "$dir" checkout -B "$branch" FETCH_HEAD
+    remote="$(git -C "$dir" rev-parse HEAD)"
   else
     [[ -d "$dir/.git" ]] || fail "Not a Git working tree: $dir"
     git -C "$dir" -c http.extraheader="$auth" fetch origin "refs/heads/$branch"
