@@ -173,14 +173,12 @@ jobs:
             local repo="$1" token="$2" kind="$3"
             local data count latest_tag entries tag remaining filter
 
-            filter='
-              def geoip:
+            filter='[.[] | select(.draft == false and .prerelease == false and
+              (if $kind == "all" then true elif $kind == "geoip" then
                 ([.assets[].name] as $a |
                   ($a | length) > 0 and
-                  all($a[]; . == "asn.mmdb" or . == "cn-private.mmdb" or . == "cn.mmdb" or . == "Country.mmdb"));
-              [.[] | select(.draft == false and .prerelease == false and
-                (if $kind == "all" then true elif $kind == "geoip" then geoip else false end))]
-            '
+                  all($a[]; . == "asn.mmdb" or . == "cn-private.mmdb" or . == "cn.mmdb" or . == "Country.mmdb"))
+              else false end))]'
 
             data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')" || return 1
             count="$(jq --arg kind "$kind" "$filter | length" <<< "$data")" || return 1
@@ -205,7 +203,7 @@ jobs:
               return 1
             }
 
-            jq -e --arg kind "$kind" --arg tag "$latest_tag" "([.[] | $filter] | sort_by(.published_at) | reverse) as \$r | (\$r | length) == 1 and \$r[0].tag_name == \$tag" <<< "$data" >/dev/null || return 1
+            jq -e --arg kind "$kind" --arg tag "$latest_tag" "($filter | sort_by(.published_at) | reverse) as \\$r | (\\$r | length) == 1 and \\$r[0].tag_name == \\$tag" <<< "$data" >/dev/null || return 1
             echo "Retained latest GeoIP Release: $repo/$latest_tag"
           }
 
