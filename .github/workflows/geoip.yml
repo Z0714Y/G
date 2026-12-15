@@ -146,6 +146,61 @@ jobs:
             test -s private/Maxmind/ASN.mmdb
           fi
 
+      - name: Migrate legacy MMDB snapshot into main/GeoIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=false
+          for name in cn-private.mmdb asn.mmdb; do
+            [[ -s "GeoIP/$name" ]] || missing=true
+          done
+          [[ "$missing" == true ]] || {
+            echo "G/main/GeoIP already contains both databases."
+            exit 0
+          }
+
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          BASE_SHA="$(git rev-parse HEAD)"
+          REMOTE_SHA="$(git -c http.extraheader="$AUTH_HEADER" ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
+          [[ "$BASE_SHA" == "$REMOTE_SHA" ]] || {
+            echo "::error::G/main changed before legacy GeoIP migration."
+            exit 1
+          }
+
+          LEGACY_SHA="$(git -c http.extraheader="$AUTH_HEADER" ls-remote origin refs/heads/mmdb | awk 'NR == 1 {print $1}')"
+          [[ -n "$LEGACY_SHA" ]] || {
+            echo "Legacy mmdb branch is absent; no migration source is available."
+            exit 0
+          }
+          git -c http.extraheader="$AUTH_HEADER" fetch origin refs/heads/mmdb
+          [[ "$(git rev-parse FETCH_HEAD)" == "$LEGACY_SHA" ]] || {
+            echo "::error::Legacy mmdb branch changed during migration."
+            exit 1
+          }
+
+          mkdir -p GeoIP
+          for name in cn-private.mmdb asn.mmdb; do
+            [[ -s "GeoIP/$name" ]] && continue
+            if git cat-file -e "$LEGACY_SHA:$name" 2>/dev/null; then
+              git show "$LEGACY_SHA:$name" > "GeoIP/$name"
+              test -s "GeoIP/$name"
+            fi
+          done
+
+          git add -- GeoIP
+          if git diff --cached --quiet; then
+            echo "No legacy MMDB files were available to migrate."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Migrate GeoIP databases to main/GeoIP"
+          git -c http.extraheader="$AUTH_HEADER" push --force-with-lease="refs/heads/main:$BASE_SHA" origin HEAD:refs/heads/main
+          echo "Legacy MMDB snapshot migrated to G/main/GeoIP."
+
       - name: Build, validate, and publish databases
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
