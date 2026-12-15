@@ -40,8 +40,9 @@ snapshot() {
   git -C "$dir" config user.name "github-actions[bot]"
   git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
   git -C "$dir" add -A
+  parents="$(git -C "$dir" rev-list --parents -n 1 HEAD | awk '{print NF - 1}')"
 
-  if git -C "$dir" diff --cached "$base" --quiet && [[ "$force" != true ]]; then
+  if git -C "$dir" diff --cached "$base" --quiet && [[ "$parents" -eq 0 && "$force" != true ]]; then
     echo "No changes in $repo/$branch; snapshot skipped."
     [[ -z "$temp" ]] || rm -rf "$temp"
     return 0
@@ -52,6 +53,7 @@ snapshot() {
   git -C "$dir" -c http.extraheader="$auth" push \
     --force-with-lease="refs/heads/$branch:$base" origin "$commit:refs/heads/$branch"
 
+  move_snapshot_tags "$repo" "$commit"
   actual="$(git -C "$dir" -c http.extraheader="$auth" ls-remote origin "refs/heads/$branch" | awk 'NR == 1 {print $1}')"
   [[ "$actual" == "$commit" ]] || fail "Snapshot verification failed for $repo/$branch."
 
@@ -60,6 +62,22 @@ snapshot() {
   fi
   echo "Snapshot verified: $repo/$branch $commit"
   [[ -z "$temp" ]] || rm -rf "$temp"
+}
+
+move_snapshot_tags() {
+  local repo="$1" commit="$2" ref tag
+  local -A release_tags=()
+  while IFS= read -r tag; do
+    [[ -n "$tag" ]] && release_tags["$tag"]=1
+  done < <(gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name')
+
+  while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    tag="${ref#refs/tags/}"
+    [[ -n "${release_tags[$tag]:-}" ]] && continue
+    gh api --method PATCH "repos/$repo/git/refs/${ref#refs/}" -f sha="$commit" -F force=true >/dev/null ||
+      fail "Unable to move non-Release tag: $repo/$tag"
+  done < <(gh api --paginate "repos/$repo/git/matching-refs/tags/" --jq '.[].ref')
 }
 
 release_filter() {
