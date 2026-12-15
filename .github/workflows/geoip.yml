@@ -200,12 +200,13 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Migrate GeoIP databases to main/GeoIP"
           git -c http.extraheader="$AUTH_HEADER" push --force-with-lease="refs/heads/main:$BASE_SHA" origin HEAD:refs/heads/main
+          echo "GEOIP_MIGRATED=true" >> "$GITHUB_ENV"
           echo "Legacy MMDB snapshot migrated to G/main/GeoIP."
 
       - name: Build, validate, and publish databases
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' }}
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' || env.GEOIP_MIGRATED == 'true' }}
           GH_TOKEN: ${{ github.token }}
         run: go run .
 
@@ -700,7 +701,7 @@ jobs:
           
 
       - name: Clean GeoIP history
-        if: steps.publish.outcome == 'success'
+        if: success()
         env:
           GH_TOKEN: ${{ github.token }}
           TOKEN: ${{ secrets.TOKEN }}
@@ -720,7 +721,7 @@ jobs:
           GH_TOKEN="$R_TOKEN" bash scripts/cleanup-history.sh releases --repo Z0714Y/R --project geoip
 
       - name: Remove legacy G mmdb branch
-        if: steps.publish.outcome == 'success'
+        if: success()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
