@@ -148,6 +148,7 @@ jobs:
           fi
 
       - name: Migrate legacy MMDB snapshot into main/GeoIP
+        id: migrate
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -200,13 +201,13 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Migrate GeoIP databases to main/GeoIP"
           git -c http.extraheader="$AUTH_HEADER" push --force-with-lease="refs/heads/main:$BASE_SHA" origin HEAD:refs/heads/main
-          echo "GEOIP_MIGRATED=true" >> "$GITHUB_ENV"
+          echo "migrated=true" >> "$GITHUB_OUTPUT"
           echo "Legacy MMDB snapshot migrated to G/main/GeoIP."
 
       - name: Build, validate, and publish databases
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' || env.GEOIP_MIGRATED == 'true' }}
+          FORCE_UPDATE: ${{ github.event_name == 'workflow_dispatch' || steps.migrate.outputs.migrated == 'true' }}
           GH_TOKEN: ${{ github.token }}
         run: go run .
 
