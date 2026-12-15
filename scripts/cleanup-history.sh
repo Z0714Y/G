@@ -40,7 +40,8 @@ snapshot() {
   git -C "$dir" config user.name "github-actions[bot]"
   git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
   git -C "$dir" add -A
-  parents="$(git -C "$dir" rev-list --parents -n 1 HEAD | awk '{print NF - 1}')"
+  parents="$(gh api "repos/$repo/git/commits/$base" --jq '.parents | length')" ||
+    fail "Unable to inspect parent commits for $repo/$branch."
 
   if git -C "$dir" diff --cached "$base" --quiet && [[ "$parents" -eq 0 && "$force" != true ]]; then
     echo "No changes in $repo/$branch; snapshot skipped."
