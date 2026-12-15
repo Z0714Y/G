@@ -203,7 +203,8 @@ jobs:
               return 1
             }
 
-            jq -e --arg kind "$kind" --arg tag "$latest_tag" "($filter | sort_by(.published_at) | reverse) as \$r | (\$r | length) == 1 and \$r[0].tag_name == \$tag" <<< "$data" >/dev/null || return 1
+            verify_filter='('"$filter"' | sort_by(.published_at) | reverse) as $r | ($r | length) == 1 and $r[0].tag_name == $tag'
+            jq -e --arg kind "$kind" --arg tag "$latest_tag" "$verify_filter" <<< "$data" >/dev/null || return 1
             echo "Retained latest GeoIP Release: $repo/$latest_tag"
           }
 
