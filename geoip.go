@@ -1649,7 +1649,7 @@ func preparePublication(result buildResult, forceUpdate bool) error {
 	}
 	if summaryPath := os.Getenv("GITHUB_STEP_SUMMARY"); summaryPath != "" {
 		if file, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_WRONLY, 0644); err == nil {
-			fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- CN: %s\n- ASN: %s\n- mmdb branch: %s\n", forceUpdate, status["cn-private.mmdb"], status["asn.mmdb"], branchStatus)
+			fmt.Fprintf(file, "\n## Publication\n\n- Force update: %t\n- CN: %s\n- ASN: %s\n- main/GeoIP: %s\n", forceUpdate, status["cn-private.mmdb"], status["asn.mmdb"], branchStatus)
 			file.Close()
 		}
 	}
@@ -1703,9 +1703,9 @@ func githubAPIRequest(method, endpoint string, payload any) ([]byte, error) {
 	return data, nil
 }
 
-// --- mmdb 分支读取与数据库文件获取 ---
+// --- main/GeoIP 数据读取 ---
 func branchSHA(repo string) (string, bool, error) {
-	output, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/ref/heads/mmdb", nil)
+	output, err := githubAPIRequest(http.MethodGet, "repos/"+repo+"/git/ref/heads/main", nil)
 	if err != nil {
 		if strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "Not Found") {
 			return "", false, nil
@@ -1721,13 +1721,13 @@ func branchSHA(repo string) (string, bool, error) {
 		return "", false, err
 	}
 	if ref.Object.SHA == "" {
-		return "", false, errors.New("mmdb branch response has no commit SHA")
+		return "", false, errors.New("main branch response has no commit SHA")
 	}
 	return ref.Object.SHA, true, nil
 }
 
 func downloadDatabase(repo, branchSHA, name string) ([]byte, bool, error) {
-	sourceURL := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/" + name
+	sourceURL := "https://raw.githubusercontent.com/" + repo + "/" + branchSHA + "/GeoIP/" + name
 	headers := make(http.Header)
 	headers.Set("User-Agent", "GeoIP/1.0")
 	if token := os.Getenv("GH_TOKEN"); token != "" {
