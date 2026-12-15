@@ -579,7 +579,7 @@ jobs:
           G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_TARGET_SHA" "$NOTES" release "$G_DRAFT_STATE")"
           G_PUSHED=true
           git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/main:$G_OLD_SHA" origin HEAD:refs/heads/main
-          [[ "$(remote_sha "$G_DIR" "$G_AUTH" mmdb)" == "$G_NEW_SHA" ]] || {
+          [[ "$(remote_sha "$G_DIR" "$G_AUTH" main)" == "$G_NEW_SHA" ]] || {
             echo "G/main/GeoIP push was not confirmed" >&2
             exit 1
           }
