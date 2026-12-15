@@ -1,0 +1,181 @@
+{
+  "input": [
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "use",
+      "type": "maxmindCountryMMDB",
+      "args": {
+        "path": "./private/Maxmind/Country.mmdb"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "maxmindGeoLite2CountryCSV",
+      "args": {
+        "country": "./geolite2/GeoLite2-Country-Locations-en.csv",
+        "ipv4": "./geolite2/GeoLite2-Country-Blocks-IPv4.csv",
+        "ipv6": "./geolite2/GeoLite2-Country-Blocks-IPv6.csv",
+        "archive": "./private/Maxmind/GeoLite2-Country-CSV.zip"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "苍狼山庄v4",
+        "uri": "https://ispip.clang.cn/all_cn.txt",
+        "onlyIPType": "ipv4"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "苍狼山庄v6",
+        "uri": "https://ispip.clang.cn/all_cn_ipv6.txt",
+        "onlyIPType": "ipv6"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "USTC高一凡v4",
+        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt",
+        "onlyIPType": "ipv4"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "USTC高一凡v6",
+        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt",
+        "onlyIPType": "ipv6"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "mayaxcn-v4",
+        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute.txt",
+        "onlyIPType": "ipv4"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "mayaxcn-v6",
+        "uri": "https://raw.githubusercontent.com/mayaxcn/china-ip-list/master/chnroute_v6.txt",
+        "onlyIPType": "ipv6"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "IPverse GeoIP-v4",
+        "uri": "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/cn/cn-ipv4.txt",
+        "onlyIPType": "ipv4"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "IPverse GeoIP-v6",
+        "uri": "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/cn/cn-ipv6.txt",
+        "onlyIPType": "ipv6"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "纯真IP",
+        "uri": "https://raw.githubusercontent.com/metowolf/iplist/master/data/special/china.txt",
+        "onlyIPType": "ipv4"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "IPIP.NET",
+        "uri": "https://raw.githubusercontent.com/17mon/china_ip_list/master/china_ip_list.txt",
+        "onlyIPType": "ipv4"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "text",
+      "args": {
+        "mark": "misakaio",
+        "uri": "https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt",
+        "onlyIPType": "ipv4"
+      }
+    },
+    {
+      "database": "cn-private",
+      "enabled": true,
+      "action": "add",
+      "type": "private"
+    },
+    {
+      "database": "asn",
+      "enabled": true,
+      "action": "copy",
+      "type": "maxmindMMDB",
+      "args": {
+        "path": "./private/Maxmind/ASN.mmdb"
+      }
+    }
+  ],
+  "output": [
+    {
+      "database": "cn-private",
+      "action": "output",
+      "type": "maxmindMMDB",
+      "args": {
+        "outputDir": "./output",
+        "outputName": "cn-private.mmdb"
+      }
+    },
+    {
+      "database": "asn",
+      "action": "output",
+      "type": "maxmindMMDB",
+      "args": {
+        "outputDir": "./output",
+        "outputName": "asn.mmdb"
+      }
+    }
+  ]
+}
