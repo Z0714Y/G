@@ -727,15 +727,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          files="$(gh api "repos/$GITHUB_REPOSITORY/contents/GeoIP?ref=main")"
-          for name in cn-private.mmdb asn.mmdb; do
-            jq -e --arg name "$name" '[.[] | select(.name == $name and .type == "file" and .size > 0)] | length == 1' <<< "$files" >/dev/null || {
-              echo "::error::GeoIP/$name is missing or empty; keeping the legacy mmdb branch."
-              exit 1
-            }
-          done
-
           if response="$(gh api "repos/$GITHUB_REPOSITORY/branches/mmdb" 2>&1)"; then
+            files="$(gh api "repos/$GITHUB_REPOSITORY/contents/GeoIP?ref=main")"
+            for name in cn-private.mmdb asn.mmdb; do
+              jq -e --arg name "$name" '[.[] | select(.name == $name and .type == "file" and .size > 0)] | length == 1' <<< "$files" >/dev/null || {
+                echo "::error::GeoIP/$name is missing or empty; keeping the legacy mmdb branch."
+                exit 1
+              }
+            done
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/mmdb"
           elif [[ "$response" == *"HTTP 404"* ]]; then
             echo "Legacy mmdb branch is already absent."
