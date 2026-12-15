@@ -199,7 +199,7 @@ jobs:
             done <<< "$entries"
 
             data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')" || return 1
-            remaining="$(jq --arg kind "$kind" "[.[] | $filter] | length" <<< "$data")" || return 1
+            remaining="$(jq --arg kind "$kind" "$filter | length" <<< "$data")" || return 1
             [[ "$remaining" == 1 ]] || {
               echo "Expected one matching published GeoIP Release after cleanup; found $remaining in $repo ($kind)" >&2
               return 1
