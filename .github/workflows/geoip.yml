@@ -1,4 +1,5 @@
 name: geoip.yml
+# GeoIP publication is defined in this workflow; cleanup logic lives in scripts/cleanup-history.sh.
 
 on:
   schedule:
