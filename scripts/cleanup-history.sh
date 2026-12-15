@@ -15,7 +15,7 @@ fail() {
 
 snapshot() {
   local repo="$1" branch="$2" dir="$3" force="$4"
-  local temp="" base tree commit remote auth actual merge_base
+  local temp="" base tree commit remote auth actual merge_base parents
 
   : "${GH_TOKEN:?GH_TOKEN is required}"
   auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
