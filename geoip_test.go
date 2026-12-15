@@ -910,6 +910,9 @@ func TestReadPreviousSnapshot(t *testing.T) {
 			previousClient := client
 			client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				calls++
+				if test.branchExists && !strings.Contains(request.URL.Path, "/commit-sha/GeoIP/") {
+					t.Fatalf("previous database URL does not use main/GeoIP: %s", request.URL)
+				}
 				header := make(http.Header)
 				if test.status == http.StatusServiceUnavailable {
 					header.Set("Retry-After", "0")
