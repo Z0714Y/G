@@ -32,8 +32,11 @@ jobs:
 
       - name: Check formatting and shell syntax
         run: |
+          set -euo pipefail
           test -z "$(gofmt -l .)"
           bash -n scripts/cleanup-history.sh
+          ruby -ryaml -e 'w = YAML.load_file(ARGV[0]); s = w.dig("jobs", "build", "steps").find { |x| x["id"] == "publish" }; abort "publish step missing" unless s; print s.fetch("run")' .github/workflows/geoip.yml > "$RUNNER_TEMP/geoip-publish.sh"
+          bash -n "$RUNNER_TEMP/geoip-publish.sh"
 
       - name: Run Go tests and static analysis
         run: |
