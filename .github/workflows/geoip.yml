@@ -170,36 +170,45 @@ jobs:
           set -euo pipefail
 
           cleanup_releases() {
-            local repo="$1" token="$2" pattern="$3"
-            local data count latest_tag entries tag remaining
+            local repo="$1" token="$2" kind="$3"
+            local data count latest_tag entries tag remaining filter
 
-            data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')"
-            count="$(jq --arg pattern "$pattern" '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | length' <<< "$data")"
+            filter='
+              def geoip:
+                ([.assets[].name] as $a |
+                  ($a | length) > 0 and
+                  all($a[]; . == "asn.mmdb" or . == "cn-private.mmdb" or . == "cn.mmdb" or . == "Country.mmdb"));
+              select(.draft == false and .prerelease == false and
+                (if $kind == "all" then true elif $kind == "geoip" then geoip else false end))
+            '
+
+            data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')" || return 1
+            count="$(jq --arg kind "$kind" "[.[] | $filter] | length" <<< "$data")" || return 1
             if [[ "$count" == 0 ]]; then
-              echo "No published GeoIP Release to clean up: $repo"
+              echo "No matching published GeoIP Release to clean up: $repo ($kind)"
               return 0
             fi
 
-            latest_tag="$(jq --arg pattern "$pattern" -r '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | sort_by(.published_at) | reverse | .[0].tag_name' <<< "$data")"
-            entries="$(jq --arg pattern "$pattern" -r '([.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | sort_by(.published_at) | reverse | .[1:]) | .[].tag_name' <<< "$data")"
+            latest_tag="$(jq --arg kind "$kind" -r "[.[] | $filter] | sort_by(.published_at) | reverse | .[0].tag_name" <<< "$data")" || return 1
+            entries="$(jq --arg kind "$kind" -r "([.[] | $filter] | sort_by(.published_at) | reverse | .[1:]) | .[].tag_name" <<< "$data")" || return 1
 
             while IFS= read -r tag; do
               [[ -n "$tag" ]] || continue
               echo "Deleting old GeoIP Release: $repo/$tag"
-              GH_TOKEN="$token" gh release delete "$tag" --cleanup-tag --yes --repo "$repo"
+              GH_TOKEN="$token" gh release delete "$tag" --cleanup-tag --yes --repo "$repo" || return 1
             done <<< "$entries"
 
-            data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')"
-            remaining="$(jq --arg pattern "$pattern" '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | length' <<< "$data")"
+            data="$(GH_TOKEN="$token" gh api --paginate "repos/$repo/releases?per_page=100" | jq -s 'add')" || return 1
+            remaining="$(jq --arg kind "$kind" "[.[] | $filter] | length" <<< "$data")" || return 1
             [[ "$remaining" == 1 ]] || {
-              echo "Expected one published GeoIP Release after cleanup; found $remaining in $repo" >&2
+              echo "Expected one matching published GeoIP Release after cleanup; found $remaining in $repo ($kind)" >&2
               return 1
             }
 
-            jq --arg pattern "$pattern" -e --arg tag "$latest_tag" '([.[] | select(.draft == false and .prerelease == false and (.tag_name | test($pattern)))] | sort_by(.published_at) | reverse) as $r | ($r | length) == 1 and $r[0].tag_name == $tag' <<< "$data" >/dev/null
+            jq -e --arg kind "$kind" --arg tag "$latest_tag" "([.[] | $filter] | sort_by(.published_at) | reverse) as \$r | (\$r | length) == 1 and \$r[0].tag_name == \$tag" <<< "$data" >/dev/null || return 1
             echo "Retained latest GeoIP Release: $repo/$latest_tag"
           }
 
-          # G 管理 G/GeoIP 和 R/GeoIP；R/Rules 由 Y 仓库管理。
-          cleanup_releases "$GITHUB_REPOSITORY" "$GITHUB_TOKEN" "^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]{2}\.[0-9]{2}\.[0-9]{2}-[0-9]+$"
-          cleanup_releases "Z0714Y/R" "$TOKEN" "^GeoIP-"
+          # G 管理 G 仓库全部正式 Release；R 仅按附件识别 GeoIP。
+          cleanup_releases "$GITHUB_REPOSITORY" "$GITHUB_TOKEN" all
+          cleanup_releases "Z0714Y/R" "$TOKEN" geoip
