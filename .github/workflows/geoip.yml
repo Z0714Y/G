@@ -209,5 +209,7 @@ jobs:
           }
 
           # G 管理 G 仓库全部正式 Release；R 仅按附件识别 GeoIP。
-          cleanup_releases "$GITHUB_REPOSITORY" "$GITHUB_TOKEN" all
-          cleanup_releases "Z0714Y/R" "$TOKEN" geoip
+          failed=false
+          cleanup_releases "$GITHUB_REPOSITORY" "$GITHUB_TOKEN" all || failed=true
+          cleanup_releases "Z0714Y/R" "$TOKEN" geoip || failed=true
+          [[ "$failed" == false ]]
