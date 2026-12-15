@@ -1,3 +1,5 @@
+> 本项目已迁移至 [Z0714Y/Y/GeoIP](https://github.com/Z0714Y/Y/tree/main/GeoIP)。此仓库保留为迁移备份，不再自动更新。
+
 # GeoIP
 
 ### Downloads
