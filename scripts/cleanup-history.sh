@@ -15,7 +15,7 @@ fail() {
 
 snapshot() {
   local repo="$1" branch="$2" dir="$3" force="$4"
-  local temp="" base tree commit remote auth actual
+  local temp="" base tree commit remote auth actual merge_base
 
   : "${GH_TOKEN:?GH_TOKEN is required}"
   auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
@@ -65,11 +65,15 @@ snapshot() {
 }
 
 move_snapshot_tags() {
-  local repo="$1" commit="$2" ref tag
+  local repo="$1" commit="$2" ref tag releases refs
   local -A release_tags=()
+  releases="$(gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name')" ||
+    fail "Unable to list Release tags in $repo."
+  refs="$(gh api --paginate "repos/$repo/git/matching-refs/tags/" --jq '.[].ref')" ||
+    fail "Unable to list tags in $repo."
   while IFS= read -r tag; do
     [[ -n "$tag" ]] && release_tags["$tag"]=1
-  done < <(gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name')
+  done <<< "$releases"
 
   while IFS= read -r ref; do
     [[ -n "$ref" ]] || continue
@@ -77,7 +81,7 @@ move_snapshot_tags() {
     [[ -n "${release_tags[$tag]:-}" ]] && continue
     gh api --method PATCH "repos/$repo/git/refs/${ref#refs/}" -f sha="$commit" -F force=true >/dev/null ||
       fail "Unable to move non-Release tag: $repo/$tag"
-  done < <(gh api --paginate "repos/$repo/git/matching-refs/tags/" --jq '.[].ref')
+  done <<< "$refs"
 }
 
 release_filter() {
