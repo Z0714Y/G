@@ -575,14 +575,14 @@ jobs:
           
           G_TARGET_SHA="$G_NEW_SHA"
           [[ "$G_TARGET_SHA" =~ ^[0-9a-f]{40,64}$ ]] || { echo "Unable to resolve the build commit SHA" >&2; exit 1; }
-          G_DRAFT_ATTEMPTED=true
-          G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_TARGET_SHA" "$NOTES" release "$G_DRAFT_STATE")"
           G_PUSHED=true
           git -C "$G_DIR" -c http.extraheader="$G_AUTH" push --force-with-lease="refs/heads/main:$G_OLD_SHA" origin HEAD:refs/heads/main
           [[ "$(remote_sha "$G_DIR" "$G_AUTH" main)" == "$G_NEW_SHA" ]] || {
             echo "G/main/GeoIP push was not confirmed" >&2
             exit 1
           }
+          G_DRAFT_ATTEMPTED=true
+          G_RELEASE_ID="$(create_draft "$G_REPO" "$G_TOKEN" "$G_TAG" "$G_TARGET_SHA" "$NOTES" release "$G_DRAFT_STATE")"
           
           if [[ "$R_UPDATED" == true ]]; then
             R_PUSHED=true
@@ -659,3 +659,33 @@ jobs:
           set -euo pipefail
           bash scripts/cleanup-history.sh releases --repo Z0714Y/G --project geoip
           GH_TOKEN="$R_TOKEN" bash scripts/cleanup-history.sh releases --repo Z0714Y/R --project geoip
+
+      - name: Remove legacy G mmdb branch
+        if: steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files="$(gh api "repos/$GITHUB_REPOSITORY/contents/GeoIP?ref=main")"
+          for name in cn-private.mmdb asn.mmdb; do
+            jq -e --arg name "$name" '[.[] | select(.name == $name and .type == "file" and .size > 0)] | length == 1' <<< "$files" >/dev/null || {
+              echo "::error::GeoIP/$name is missing or empty; keeping the legacy mmdb branch."
+              exit 1
+            }
+          done
+
+          if response="$(gh api "repos/$GITHUB_REPOSITORY/branches/mmdb" 2>&1)"; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/mmdb"
+          elif [[ "$response" == *"HTTP 404"* ]]; then
+            echo "Legacy mmdb branch is already absent."
+            exit 0
+          else
+            echo "$response" >&2
+            exit 1
+          fi
+
+          if gh api "repos/$GITHUB_REPOSITORY/branches/mmdb" >/dev/null 2>&1; then
+            echo "::error::Legacy mmdb branch still exists after deletion."
+            exit 1
+          fi
+          echo "Legacy mmdb branch removed after GeoIP directory verification."
